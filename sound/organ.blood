@@ -160,6 +160,28 @@ priv fn current(mut m: [f32], x: f32) -> f32 {
     out
 }
 
+/// A plastic key bottoming out, heard through the same water as the organ.
+/// A second resonant strike on return and a lower pitch on the space bar.
+@export("keystroke")
+pub fn keystroke(mut m: [f32], key: u32) {
+    m[32]=0.0
+    m[33]=1.0
+    m[34]=if key==59 { 159.0 } else { 252.0+((key*17)%71).to_f32() }
+    m[35]=if key==41 || key==62 { 0.18 } else { 0.0 }
+}
+
+@inline(always) priv fn switch_sound(mut m: [f32], x: f32, dt: f32) -> f32 {
+    if m[33]<0.0001 { return 0.0 }
+    let t = m[32]
+    m[32]+=dt
+    let env = m[33]
+    m[33]*=1.0-43.0*dt
+    let knock = sine(t*m[34])*0.191+sine(t*681.0)*0.16+x*0.297
+    let click = knock*env*env*sat(3270.0*t)
+    let ping = m[35]*sine(t*783.99)*sat(140.0*t)
+    click + env*(ping+0.092*sine(t*181.0))
+}
+
 /// Block of interleaved stereo samples. JS supplies events and copies the PCM.
 @export("render")
 pub fn render(mut m: [f32], mut out: [f32]) {
@@ -173,7 +195,7 @@ pub fn render(mut m: [f32], mut out: [f32]) {
         let depth = m[4]
         let x = white(mut m)
         let air = current(mut m,x)*m[6]
-        let organ_in = organ(mut m,x)
+        let organ_in = organ(mut m,x)+switch_sound(mut m,x,dt)
         let mod = sine(m[13]*2.0)
         let openness = 1.0-depth
         let cutoff = 427.0+openness*openness*8200.0+mod*depth*49.0

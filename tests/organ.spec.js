@@ -42,6 +42,8 @@ test('Wasm generates stereo sound, tails and water at two device rates', async (
       return p
     }
     expect(peak(512)).toBe(0)
+    pipe.event(['keystroke', 59])
+    expect(peak(rate/6)).toBeGreaterThan(.01)
     pipe.event(['strike',0,53,.8])
     expect(peak(rate/2)).toBeGreaterThan(.05)
     for (let i=1;i<17;i++) pipe.event(['strike',i,53+i,1])

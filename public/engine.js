@@ -12,7 +12,7 @@ export class Organ {
     wasm.init(this.m, this.n, sampleRate)
   }
   event([action, ...params]) {
-    if (action === 'strike' || action === 'release' || action === 'allOff' || action === 'mix') {
+    if (action === 'strike' || action === 'release' || action === 'allOff' || action === 'mix' || action === 'keystroke') {
       this.w[action](this.m, this.n, ...params)
     }
   }

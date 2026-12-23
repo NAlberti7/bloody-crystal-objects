@@ -74,6 +74,11 @@ export function down(id, midi, velocity) {
   dispatch(['strike', id, midi, velocity])
 }
 
+export function keystroke(id) {
+  wake()
+  dispatch(['keystroke', id])
+}
+
 export function up(id) {
   dispatch(['release', id])
 }
