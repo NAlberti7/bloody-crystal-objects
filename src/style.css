@@ -45,15 +45,28 @@ footer {
   color: #fffef1;
   pointer-events: none;
 }
+.credits {
+  display: flex;
+  align-items: center;
+  margin-right: -9px;
+}
+.credits a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+  opacity: .88;
+  transition: opacity .25s ease;
+}
+.credits a:hover, .credits a:focus-visible { opacity: 1 }
+.repository img { height: auto }
 .signature {
-  color:inherit;
-  text-decoration:none;
-  pointer-events:auto;
-  padding:12px 0;
   font: 500 18px/1 InterTight, sans-serif;
   letter-spacing: -.04em;
-  opacity: .88;
-  padding-bottom: 15px;
+  padding: 0 9px 3px 0;
 }
 #next {
   display: grid;
@@ -95,6 +108,7 @@ footer {
   .plate { width:max(222vw,90dvh) }
   footer { left:21px; right:21px; bottom:max(8px, env(safe-area-inset-bottom)) }
   .signature { font-size:16px }
+  .repository img { width:16px }
   #next svg { width:27px }
 }
 @media (min-aspect-ratio: 21/10) {

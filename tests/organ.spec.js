@@ -107,11 +107,15 @@ test('all seventeen keys slide and release at four different film poses', async 
   }
 })
 
-test('one looping film, a disabled arrow and the signature', async ({page}) => {
+test('one looping film, a disabled arrow and separate GitHub and X links', async ({page}) => {
   await page.goto('/')
   await expect(page).toHaveTitle('analog crystal objects')
   await expect(page.locator('body')).toHaveText('nays')
   await expect(page.locator('.signature')).toHaveAttribute('href','https://x.com/nays1_')
+  const repo = page.getByRole('link', { name: 'View source on GitHub' })
+  await expect(repo).toHaveAttribute('href', 'https://github.com/NAlberti7/bloody-crystal-objects')
+  await expect(repo).toHaveAttribute('target', '_blank')
+  await expect.poll(() => repo.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
   await expect(page.locator('#next')).toBeDisabled()
   await expect(page.locator('video')).toHaveCount(1)
   await expect(page.locator('#film')).toHaveJSProperty('loop', true)
