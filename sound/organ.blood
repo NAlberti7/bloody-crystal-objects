@@ -1,0 +1,210 @@
+/// Live organ for analog crystal objects.
+/// Drawbar ratios, levels, key click and envelopes translated from
+/// Pianato's src/audio/synth.ts. All oscillator and effect state lives in
+/// caller-allocated Wasm memory. No allocation on the audio thread.
+namespace lagoon
+
+priv const TAU: f32 = 6.283185307
+priv const VOICES: u64 = 17
+priv const BASE: u64 = 64
+priv const LINE: u64 = 32768
+priv const DELAY: u64 = 256
+
+@export("size")
+pub fn size() -> u32 { (DELAY+10*LINE).to_u32() }
+
+@export("init")
+pub fn init(mut m: [f32], rate: f32) {
+    for j in 0..m.len() { m[j]=0.0 }
+    m[0]=rate
+    m[1]=7719.0
+    m[3]=0.68
+    m[4]=0.68
+    m[5]=0.0
+    m[6]=0.0
+    m[7]=0.74
+    m[8]=0.74
+    m[9]=(-1.0/(rate*0.205)).exp()
+    m[10]=(-1.0/(rate*0.004)).exp()
+    m[11]=0.024
+}
+
+@inline(always) priv fn sat(x: f32) -> f32 { if x<0.0 { 0.0 } else if x>1.0 { 1.0 } else { x } }
+@inline(always) priv fn cycle(x: f32) -> f32 { x-std.f32.floor(x) }
+@inline(always) priv fn sine(t: f32) -> f32 { (t*TAU).sin() }
+
+@export("mix")
+pub fn mix(mut m: [f32], depth: f32, water: f32, level: f32) {
+    m[3]=sat(depth)
+    m[5]=sat(water)
+    m[7]=sat(level)
+}
+
+@export("strike")
+pub fn strike(mut m: [f32], id: u32, midi: u32, strength: f32) {
+    if id>=17 || midi>108 { return }
+    let at = BASE+id.to_u64()*8
+    m[at]=220.0*std.f32.pow(2.0,(midi.to_f32()-69.0)/12.0)/m[0]
+    m[at+1]=1.0
+    m[at+3]=0.085*(0.85+0.15*sat(strength))
+    m[at+4]=0.018
+    m[at+6]=0.068 // A fast tap still speaks, even within a single audio block.
+}
+
+@export("release")
+pub fn release(mut m: [f32], id: u32) {
+    if id<17 { m[BASE+id.to_u64()*8+1]=0.0 }
+}
+
+@export("allOff")
+pub fn allOff(mut m: [f32]) {
+    for i in 0..VOICES { m[BASE+i*8+1]=0.0 }
+}
+
+@inline(always) @overflow(wrap) priv fn white(mut m: [f32]) -> f32 {
+    let x = (m[1].to_u32()*1664525+1013904223)&16777215
+    m[1]=x.to_f32()
+    m[1]*(1.0/8388608.0)-1.0
+}
+
+/// Start from the 16-foot pipe. The six partials are the 1st, 2nd,
+/// 3rd, 4th, 6th and 8th harmonics of its frequency.
+@inline(always) priv fn drawbars(p: f32) -> f32 {
+    let x = p*TAU
+    let a = x.sin()
+    let c = x.cos()
+    let b = 2.0*c*a
+    let e = 2.0*c*c-1.0
+    let third = 2.0*c*b-a
+    let four = 2.0*e*b
+    let six = 2.0*e*four-b
+    let eight = 2.0*e*six-four
+    0.5*a+0.85*b+0.22*third+0.55*four+0.30*six+0.28*eight
+}
+
+priv fn organ(mut m: [f32], hiss: f32) -> f32 {
+    let dt = 1.0/m[0]
+    m[2]=cycle(m[2]+6.2*dt)
+    let vibrato = 1.0+0.004043*sine(m[2])
+    m[12]+=sat(15080.0*dt)*(hiss-m[12])
+    let click = hiss-m[12]
+    let y: f32 = 0.0
+    for i in 0..VOICES {
+        let at = BASE+i*8
+        let env = m[at+2]
+        if m[at+1]>0.5 || m[at+6]>0.0 {
+            if m[at+6]>0.0 { m[at+6]-=dt }
+            env = sat(env+dt*76.0)
+        } else {
+            if env<0.0001 { continue }
+            env = env*m[9]
+        }
+        m[at+2]=env
+        let p = cycle(m[at+5]+m[at]*vibrato)
+        m[at+5]=p
+        y+=m[at+3]*env*drawbars(p)+click*m[at+4]
+        m[at+4]=m[at+4]*m[10]
+    }
+    y
+}
+
+/// Slow low-frequency current, two noise bands and short, upward
+/// gliding bubble resonances, independent of the instrument.
+priv fn current(mut m: [f32], x: f32) -> f32 {
+    let dt = 1.0/m[0]
+    m[13]=cycle(m[13]+0.127*dt)
+    m[14]+=sat(dt*3440.0)*(x-m[14])
+    m[15]+=sat(dt*788.0)*(m[14]-m[15])
+    m[16]+=sat(dt*126.0)*(m[15]-m[16])
+    let pressure = (m[15]-m[16])*0.163+(m[14]-m[15])*0.026
+    let swell = 0.82+0.225*sine(m[13])
+    m[11]-=dt
+    if m[11]<=0.0 {
+        let z = white(mut m)
+        m[11]=0.086+1.19*z*z
+        m[17]=260.0+790.0*sq_bubble(white(mut m))
+        m[18]=0.027+0.018*white(mut m)
+        m[19]=0.0
+        m[20]=0.0
+    }
+    m[19]+=dt
+    m[20]=cycle(m[20]+m[17]*(1.0+2.74*m[19])*dt)
+    m[18]*=1.0-37.0*dt
+    pressure*swell+sine(m[20])*m[18]*sat(m[19]*286.0)
+}
+@inline(always) priv fn sq_bubble(x: f32) -> f32 { x*x }
+
+/// Interpolated delay taps. Four unequal paths diffuse the sound
+/// through an orthogonal feedback matrix with damping above the cutoff.
+@inline(always) priv fn tap(m: [f32], pos: u64, ch: u64, seconds: f32) -> f32 {
+    let delay = seconds*m[0]
+    let k = delay.to_u64()
+    let f = delay-k.to_f32()
+    let j = pos+LINE-k
+    let start = DELAY+LINE*ch
+    let a = m[start+(j%LINE)]
+    a+(m[start+((j-1)%LINE)]-a)*f
+}
+
+@inline(always) priv fn limit(x: f32) -> f32 {
+    x/(1.0+0.79*std.f32.abs(x))
+}
+
+/// Schroeder all-pass diffusion on both sides of the tank fills in the
+/// gaps between reflections while preserving the energy of each tap.
+@inline(always) priv fn diffuse(mut m: [f32], pos: u64, ch: u64, seconds: f32, input: f32, k: f32) -> f32 {
+    let start = DELAY+LINE*ch
+    let delay = (seconds*m[0]).to_u64()
+    let out = m[start+((pos+LINE-delay)%LINE)]-k*input
+    m[start+pos]=input+k*out
+    out
+}
+
+/// Block of interleaved stereo samples. JS supplies events and copies the PCM.
+@export("render")
+pub fn render(mut m: [f32], mut out: [f32]) {
+    let rate = m[0]
+    let dt = 1.0/rate
+    let pos = m[23].to_u64()
+    for i in 0..out.len()/2 {
+        m[4]+=(m[3]-m[4])*(dt*34.0)
+        m[6]+=(m[5]-m[6])*(dt*8.0)
+        m[8]+=(m[7]-m[8])*(dt*40.0)
+        let depth = m[4]
+        let x = white(mut m)
+        let air = current(mut m,x)*m[6]
+        let organ_in = organ(mut m,x)
+        let mod = sine(m[13]*2.0)
+        let openness = 1.0-depth
+        let cutoff = 427.0+openness*openness*8200.0+mod*depth*49.0
+        let lp = cutoff*TAU/(cutoff*TAU+rate)
+        m[21]+=lp*(organ_in-m[21])
+        m[22]+=lp*(m[21]-m[22])
+        m[28]+=lp*(m[22]-m[28])
+        let source = m[28]*2.48+air*0.74
+        let early = diffuse(mut m,pos,4,0.01173,source,0.66)
+        let wash = diffuse(mut m,pos,5,0.01861,early,-0.61)
+        let feed = diffuse(mut m,pos,6,0.02719,wash,0.55)
+        let a = tap(m,pos,0,0.06011+0.00074*mod)
+        let b = tap(m,pos,1,0.08333-0.00091*mod)
+        let c = tap(m,pos,2,0.11267)
+        let d = tap(m,pos,3,0.14921)
+        let gain = 0.196+0.251*depth
+        let damp = sat(8320.0*dt)
+        m[24]+=damp*(feed+(a+b+c+d)*gain-m[24])
+        m[25]+=damp*(feed+(a-b+c-d)*gain-m[25])
+        m[26]+=damp*((a+b-c-d)*gain-m[26])
+        m[27]+=damp*((a-b-c+d)*gain-m[27])
+        for ch in 0u64..4 { m[DELAY+ch*LINE+pos]=m[24+ch] }
+        let middle = diffuse(mut m,pos,7,0.00737,(a+b-c+d)*0.32,0.51)
+        let left = diffuse(mut m,pos,8,0.00911,0.74*a+0.57*c+middle,-0.56)
+        let right = diffuse(mut m,pos,9,0.01377,0.74*b+0.57*d+middle,0.53)
+        pos=(pos+1)%LINE
+        let wet = depth*0.552+0.065
+        let dry = source*(1.0-0.46*depth)+early*(0.084*depth)
+        let volume = m[8]*1.65
+        out[2*i]=limit((dry+wet*left)*volume)
+        out[2*i+1]=limit((dry+wet*right)*volume)
+    }
+    m[23]=pos.to_f32()
+}

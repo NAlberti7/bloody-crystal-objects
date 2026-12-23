@@ -1,0 +1,5 @@
+Package {
+    name: "lagoon"
+    caps: []
+    ffi: Ffi { symbols: ["size", "init", "strike", "release", "mix", "allOff", "render"] }
+}
