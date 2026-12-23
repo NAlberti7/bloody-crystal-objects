@@ -1,0 +1,33 @@
+namespace pelagic
+
+test "a single lamp and key follow every note" {
+    for beat in 0u32..8 {
+        let t = TAU*(beat.to_f32()+0.32)/8.0
+        let hits = 0u32
+        for i in 0u32..10 {
+            let amount = press(i,t)
+            assert amount>=0.0 && amount<=1.0
+            if amount>0.0 {
+                hits += 1
+                assert i==note_id(beat)
+            }
+            assert press(i,TAU*beat.to_f32()/8.0)<0.001
+        }
+        assert hits==1
+    }
+}
+
+test "the camera, keys and bubbles close at one full turn" {
+    let w = World.new()
+    let k = build_synth(mut w)
+    let a = dive(w,k,0.0)
+    let b = dive(w,k,LOOP_FRAMES.to_f32())
+    assert len(a.cam.p0-b.cam.p0)<0.00001
+    assert a.insts.len()==b.insts.len()
+    for i in 0..a.insts.len() {
+        let p = a.insts[i].x0
+        let q = b.insts[i].x0
+        assert len(p.t-q.t)<0.00001
+        assert len(p.x-q.x)+len(p.y-q.y)+len(p.z-q.z)<0.00001
+    }
+}

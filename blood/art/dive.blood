@@ -1,0 +1,88 @@
+namespace pelagic
+
+pub const LOOP_FRAMES: u32 = 144
+
+@derive(Copy)
+pub struct Synth { shell: u32, body: u32, top: u32, white: u32, black: u32, wheels: u32, air: u32 }
+
+pub fn build_synth(mut w: World) -> Synth {
+    let m = mechanics()
+    m.add(bridge(),xf_id())
+    let body = w.put(move m)
+    let controls = panel(mut w)
+    let top = w.put(move controls)
+    let shell = w.put(vessel())
+    let white = w.put(ivory())
+    let black = w.put(accidental())
+    let wheels = w.put(wheels())
+    let bubble = Mesh.new()
+    bubble.ball(xf_id(),1.0,20,AIR)
+    let air = w.put(move bubble)
+    Synth { shell, body, top, white, black, wheels, air }
+}
+
+pub fn note_id(j: u32) -> u32 {
+    match j { 0 => 4, 1 => 8, 2 => 6, 3 => 1, 4 => 5, 5 => 3, 6 => 8, _ => 6 }
+}
+pub fn press(j: u32, phase: f32) -> f32 {
+    let u = phase*8.0/TAU
+    let id = u.to_u32()%8
+    if note_id(id) != j { return 0.0 }
+    pulse(0.01,0.115,0.54,0.94,fract(u))
+}
+
+/// Optional second lens, looking in from the left of the oscillator bank.
+pub fn detail_camera(root: Xf) -> Cam {
+    let focus = xf_pt(root,v3(-1.97,1.335,-0.478))
+    let c = camera(focus+v3(-2.831,3.846,4.169),focus,37.6)
+    c.lens = 0.032
+    c
+}
+
+pub fn dive(w: World, k: Synth, f: f32) -> Stage { pose_at(w,k,f,false) }
+
+pub fn pose_at(w: World, k: Synth, f: f32, live: bool) -> Stage {
+    let t = TAU*fract(f/LOOP_FRAMES.to_f32())
+    let yaw = 0.795+0.101*t.sin()
+    let elev = 0.650+0.032*(1.0-t.cos())
+    let target = v3(0.099,0.584,-0.082)
+    let dir = v3(yaw.sin()*elev.cos(),elev.sin(),yaw.cos()*elev.cos())
+    let c = camera(target+dir*sp(25.0-0.490*(1.0-t.cos())),target,24.10)
+    c.lens = 0.052
+    let s = Stage.new(c)
+    s.t = t
+    s.live = live
+    let bob = (if live { 0.182f32 } else { 0.149f32 })*(2.0*t).sin()
+    let root = mul(move_by(0.0,bob,0.0),mul(rot_z(0.036*t.sin()),rot_x(0.032*(2.0*t).sin())))
+    root = mul(root,scale3(0.952,1.018,1.064))
+    s.insts.push(Inst { mask:NO_SHADOW, ..put(k.shell,root) })
+    s.insts.push(put(k.body,root))
+    s.insts.push(put(k.wheels,root))
+    s.insts.push(put(k.top,mul(root,mul(move_by(0.0,1.440,-1.25),rot_x(0.267)))))
+    for j in 0u32..10 {
+        let x = key_x(j)
+        let key = mul(move_by(x,0.860,0.225),rot_x(if live { 0.0 } else { 0.052*press(j,t) }))
+        s.insts.push(put(k.white,mul(root,key)))
+        if j!=3 && j!=6 && j!=9 {
+            s.insts.push(put(k.black,mul(root,move_by(x+0.2825,1.08,0.19))))
+        }
+    }
+    // Small air pockets detach from the seams and drift towards the surface.
+    for j in 0u32..27 {
+        let a = fract(t/TAU+rnd(j,301))
+        let id = j%4
+        let x: f32 = if id==0 || id==2 { -3.41 } else { 3.46 }
+        let z: f32 = if id==1 || id==2 { -2.37 } else { 2.157 }
+        let y: f32 = if z>0.0 { 0.898 } else { 1.937 }
+        let home = xf_pt(root,v3(x,y,z))
+        let r = rnd_in(j,64,0.011,0.051)*smooth(0.0,0.073,a)*smooth(1.0,0.861,a)
+        if r<0.001 { continue }
+        let theta = rnd(j,74)*TAU+4.0*t
+        let lift = a*(6.53+1.62*rnd(j,32))
+        let p = home + v3(rnd_in(j,50,-0.19,0.19)+0.111*theta.sin()+a*0.231,lift,rnd_in(j,51,-0.16,0.16)+0.089*theta.cos())
+        let pos = mul(move_to(p),scale3(r,r*(0.902+0.057*theta.cos()),r))
+        s.insts.push(Inst { mask:NO_SHADOW, ..put(k.air,pos) })
+    }
+    s.seal(w)
+    s
+}

@@ -1,0 +1,229 @@
+/// PELAGIC / 01. Model units are decimetres, +Y up, +Z toward the player.
+namespace pelagic
+
+pub const CRYSTAL: u32 = 1
+pub const QUARTZ: u32 = 2
+pub const OPAL: u32 = 3
+pub const EBONY: u32 = 4
+pub const TITAN: u32 = 5
+pub const BRASS: u32 = 6
+pub const SILVER: u32 = 7
+pub const COPPER: u32 = 8
+pub const BOARD: u32 = 9
+pub const DIAL: u32 = 10
+pub const INK: u32 = 11
+pub const FACE: u32 = 12
+pub const SCOPE: u32 = 13
+pub const FIRE: u32 = 14
+pub const RUBBER: u32 = 15
+pub const AMBER: u32 = 16
+pub const CERAMIC: u32 = 17
+pub const TIN: u32 = 18
+pub const AIR: u32 = 21
+pub const NOTE: u32 = 22
+pub const PLATE: u32 = 19
+pub const LED: u32 = 20
+
+/// Silk screen lettering on the angled control plate.
+@derive(Copy)
+pub struct Paint { x: f32, z: f32, h: f32, half: f32 }
+pub fn legend(mut w: World, text: str, x: f32, z: f32, h: f32) {
+    let tx = Tex.text(text, 64, 0.054, 0.26)
+    let _ = w.paint(Paint { x, z, h, half: tx.aspect * h })
+    w.tex.push(move tx)
+}
+
+pub fn block(mut m: Mesh, x: f32, y: f32, z: f32, width: f32, depth: f32, height: f32, r: f32, mat: u32) {
+    m.rbox(move_by(x,y,z), width * 0.5, height * 0.5, depth * 0.5, r, mat)
+}
+pub fn drum(mut m: Mesh, x: f32, y: f32, z: f32, r: f32, h: f32, mat: u32) {
+    m.cyl(move_by(x,y,z),r,h*0.5,fmin(0.012, fmin(h*0.27,r*0.16)), if r > 0.1 { 44 } else { 16 },mat)
+}
+pub fn strip(mut m: Mesh, x: f32, y: f32, z: f32, w: f32, d: f32, mat: u32) {
+    let a = v3(x-w*0.5,y,z-d*0.5)
+    let b = v3(w,0.0,0.0)
+    let c = v3(0.0,0.0,d)
+    m.face(a,a+c,a+b+c,a+b,mat)
+}
+pub fn cable(mut m: Mesh, a: simd<f32,4>, b: simd<f32,4>, c: simd<f32,4>, d: simd<f32,4>, r: f32, mat: u32) {
+    let path: Vec<simd<f32,4>> = []
+    for j in 0u32..21 {
+        let u = j.to_f32()/20.0
+        let v = 1.0-u
+        path.push(with_w(a*sp(v*v*v)+b*sp(3.0*v*v*u)+c*sp(3.0*v*u*u)+d*sp(u*u*u),r))
+    }
+    m.tube(xf_id(),path,8,mat)
+}
+pub fn screw(mut m: Mesh, x: f32, y: f32, z: f32, r: f32) {
+    drum(mut m, x,y,z,r*1.24,0.016,RUBBER)
+    drum(mut m, x,y+0.012,z,r,0.022,SILVER)
+    let a = (x*4.0+z*9.0).sin()*1.5
+    m.rbox(mul(move_by(x,y+0.024,z),rot_y(a)),r*0.74,0.0018,r*0.117,0.0,EBONY)
+}
+
+/// Sweep a polished rounded cross-section round the four arcs and four rails.
+/// The long sides smoothly climb to cover the rear of the instrument.
+priv fn rail_top(z: f32) -> f32 {
+    0.63 + 0.37*smooth(2.59,2.06,z) + 0.28*smooth(1.16,0.11,z) + 0.69*smooth(-0.28,-2.49,z)
+}
+pub fn casewall(mut m: Mesh, hx: f32, hz: f32, round: f32, radius: f32, lo: f32, hi: f32, mat: u32) {
+    let side: u32 = 64
+    let ring: u32 = 34
+    let base = m.pos.len().to_u32()
+    for i in 0u32..side*4 {
+        let corner = i / side
+        let j = i % side
+        let a = PI*0.5*(corner.to_f32()+fmin(1.0,j.to_f32()/22.0))
+        let u = fmax(0.0,(j.to_f32()-22.0)/42.0)
+        let rx = hx-round
+        let rz = hz-round
+        let cx = match corner { 0 => rx*(1.0-2.0*u), 1 => -rx, 2 => rx*(2.0*u-1.0), _ => rx }
+        let cz = match corner { 0 => rz, 1 => rz*(1.0-2.0*u), 2 => -rz, _ => rz*(2.0*u-1.0) }
+        let outward = v3(a.cos(),0.0,a.sin())
+        let p = v3(cx,0.0,cz)+outward*sp(round)
+        let h = if hi < 0.0 { rail_top(vz(p)) } else { hi }
+        let slope = if hi < 0.0 { (rail_top(vz(p)+0.01)-rail_top(vz(p)-0.01))*50.0 } else { 0.0 }
+        let tilt = norm(v3(a.sin()*a.cos()*slope,1.0,0.0-slope*sq(a.cos())))
+        for k in 0..ring {
+            let top = k < 17
+            let ang = (k%17).to_f32()/16.0*PI + (if top { 0.0 } else { PI })
+            let axis = if top { tilt } else { v3(0.0,1.0,0.0) }
+            let n = outward*sp(ang.cos())+axis*sp(ang.sin())
+            let bend = if hi < 0.0 { 0.026*(vz(p)*3.11+vx(p)*1.37).cos()+0.009*(vx(p)*4.92-vz(p)).sin() } else { 0.0 }
+            let centre = p+v3(0.0,if top { h-radius } else { lo+radius },0.0)
+            let _ = m.vert(centre+n*sp(radius+bend),n)
+        }
+    }
+    for i in 0u32..side*4 {
+        let cur = base+i*ring
+        let next = base+((i+1)%(side*4))*ring
+        for j in 0..ring {
+            let k = (j+1)%ring
+            m.quad(cur+j,cur+k,next+k,next+j,mat)
+        }
+    }
+}
+
+pub fn vessel() -> Mesh {
+    let g = Mesh.new()
+    casewall(mut g,3.66,2.57,0.461,0.148,0.025,-1.0,CRYSTAL)
+    casewall(mut g,3.53,2.41,0.36,0.060,0.040,0.30,QUARTZ)
+    block(mut g,0.0,0.142,0.0,6.99,4.73,0.182,0.085,PLATE)
+    // Hollow transparent cheek pieces and rear cowl.
+    for sign in [-1.0f32,1.0f32] {
+        block(mut g,3.315*sign,0.60,0.30,0.271,3.88,0.49,0.134,QUARTZ)
+        block(mut g,3.375*sign,1.077,-1.175,0.247,1.99,0.26,0.118,AMBER)
+        let x = 3.38*sign
+        cable(mut g,v3(x,0.65,2.12),v3(x+sign*0.12,1.32,2.03),v3(x,1.12,0.70),v3(x,1.02,0.25),0.067,QUARTZ)
+        cable(mut g,v3(x,0.81,0.38),v3(x,1.34,-0.32),v3(x,1.79,-0.87),v3(x,1.83,-2.22),0.081,CRYSTAL)
+    }
+    block(mut g,0.0,1.503,-2.159,6.67,0.25,0.48,0.11,CRYSTAL)
+    block(mut g,0.0,1.032,-0.291,6.58,0.145,0.193,0.069,QUARTZ)
+    g
+}
+
+pub fn mechanics() -> Mesh {
+    let m = Mesh.new()
+    block(mut m,0.0,0.365,-0.94,6.42,2.37,0.105,0.04,BOARD)
+    block(mut m,0.0,0.516,0.03,6.33,0.54,0.12,0.025,TITAN)
+    block(mut m,0.28,0.508,1.68,5.5,0.12,0.080,0.027,SILVER)
+    // Travelling contacts and return springs underneath every key.
+    for j in 0u32..10 {
+        let x = key_x(j)
+        block(mut m,x,0.575,1.16,0.249,1.89,0.056,0.021,BOARD)
+        block(mut m,x,0.62,1.1,0.065,1.92,0.045,0.012,BRASS)
+        drum(mut m,x,0.49,1.88,0.078,0.33,TITAN)
+        drum(mut m,x,0.665,1.88,0.127,0.056,RUBBER)
+        for k in 0u32..4 { m.torus(move_by(x,0.36+k.to_f32()*0.067,1.88),0.093,0.013,16,6,SILVER) }
+        cable(mut m,v3(x,0.395,1.89),v3(x+0.22,0.30,2.19),v3(x-0.58,0.21,2.19),v3(x-0.254,0.281,1.23),0.009,TITAN)
+        block(mut m,x,0.341,1.949,0.461,0.105,0.085,0.041,TITAN)
+        screw(mut m,x-0.117,0.393,1.982,0.037)
+        if j%3==0 {
+            let p = v3(x,0.41,1.99)
+            let q = v3(x+0.46,0.37,2.31)
+            cable(mut m,p,v3(x-0.41,0.26,2.65),v3(x+0.924,0.47,2.186),q,0.012,TIN)
+            cable(mut m,q,v3(x+0.392,0.241,2.608),v3(x-0.15,0.36,2.107),v3(x+0.604,0.45,1.84),0.013,TITAN)
+        }
+    }
+    for s in [-1.0f32,1.0f32] {
+        for f in [-1.0f32,1.0f32] {
+            let x = s*3.349
+            let z = f*2.183
+            let h: f32 = if f>0.0 { 0.61 } else { 1.77 }
+            drum(mut m,x,0.355,z,0.119,0.182,BRASS)
+            drum(mut m,x,0.42*h+0.24,z,0.047,h*0.78,SILVER)
+            drum(mut m,x,h-0.055,z,0.088,0.093,TITAN)
+            screw(mut m,x,h,z,0.081)
+        }
+        block(mut m,3.292*s,0.395,-0.35,0.144,3.62,0.068,0.015,COPPER)
+        for j in 0u32..10 {
+            let y = 0.295+0.073*j.to_f32()
+            let x = s*(3.226+0.029*j.to_f32())
+            let z = 1.66-j.to_f32()*0.22
+            let mat = if j%3==1 { TITAN } else if j%3==0 { BRASS } else { COPPER }
+            cable(mut m, v3(x,0.26,-1.99),v3(x+s*0.17,y+0.32,-2.46),v3(x+s*0.15,y-0.051,z+0.35),v3(x-s*0.248,0.322,z),0.012+0.004*(j%3).to_f32(),mat)
+        }
+        for j in 0u32..4 {
+            let x = s*(3.422+0.024*j.to_f32())
+            let z = 0.12+0.45*j.to_f32()
+            cable(mut m,v3(x,0.42,z-0.471),v3(x,1.03,z-0.231),v3(x-s*0.11,0.267,z+0.74),v3(x,0.42,z),0.017,if j%2==0 { COPPER } else { SILVER })
+            drum(mut m,x,0.469,z,0.045,0.163,BRASS)
+        }
+        for j in 0u32..7 {
+            let z = -1.89+0.306*j.to_f32()
+            let xf = mul(move_by(3.233*s,0.705,z),rot_z(s*1.570796))
+            m.cyl(xf,0.123,0.115,0.01,20,TITAN)
+            m.torus(mul(xf,move_by(0.0,-0.124,0.0)),0.080,0.021,20,8,BRASS)
+        }
+    }
+    // The two high impedance leads, each terminating in a glass feed-through.
+    for j in 0u32..6 {
+        let x = -2.71+j.to_f32()*1.12
+        let z: f32 = -2.267
+        let h = if j%2==0 { 1.93f32 } else { 1.806f32 }
+        drum(mut m,x,h-0.26,z,0.081,0.47,TITAN)
+        drum(mut m,x,h-0.017,z,0.098,0.129,BRASS)
+        screw(mut m,x,h+0.054,z,0.084)
+        cable(mut m,v3(x,1.65,z),v3(x+0.45,1.91,z+0.18),v3(x+0.91,1.34,z-0.213),v3(x+0.821,1.649,z),0.021,if j%2==0 { TIN } else { COPPER })
+        cable(mut m,v3(x,1.89,z),v3(x-0.46,1.973,z-0.1),v3(x+0.53,1.713,z+0.13),v3(x-0.364,1.721,z),0.012,TITAN)
+    }
+    // Loops of fine enameled wire visible through the nose rail.
+    for j in 0u32..4 {
+        let r = j.to_f32()
+        let z = 2.291+0.012*r
+        cable(mut m,v3(-3.34,0.411,z),v3(-2.73,0.10+r*0.06,z),v3(-0.85,0.59-r*0.04,z),v3(0.25,0.29,z),0.008,if j%2==0 { TITAN } else { COPPER })
+        cable(mut m,v3(0.25,0.29,z),v3(1.29,0.315+r*0.046,z),v3(2.6,0.277,z-r*0.15),v3(3.34,0.411,2.18),0.008,if j%2==0 { SILVER } else { TITAN })
+    }
+    m
+}
+
+pub fn key_x(i: u32) -> f32 { -2.20+i.to_f32()*0.565 }
+pub fn ivory() -> Mesh {
+    let m = Mesh.new()
+    block(mut m,0.0,0.0,1.012,0.549,2.026,0.267,0.071,OPAL)
+    block(mut m,0.0,-0.122,0.965,0.470,1.850,0.045,0.017,CERAMIC)
+    m
+}
+pub fn accidental() -> Mesh {
+    let m = Mesh.new()
+    block(mut m,0.0,0.012,0.616,0.256,1.232,0.188,0.084,EBONY)
+    block(mut m,0.0,-0.061,0.599,0.240,1.179,0.066,0.024,TITAN)
+    m
+}
+pub fn wheels() -> Mesh {
+    let m = Mesh.new()
+    block(mut m,-2.996,0.751,1.18,0.925,1.878,0.114,0.046,TITAN)
+    block(mut m,-2.996,0.817,1.512,0.891,1.170,0.054,0.019,TITAN)
+    for i in 0u32..2 {
+        let x = -3.19+0.39*i.to_f32()
+        block(mut m,x,0.847,1.534,0.29,0.939,0.034,0.014,CERAMIC)
+        let axis = mul(move_by(x,0.675,1.531),rot_z(PI*0.5))
+        m.cyl(axis,0.482,0.125,0.073,52,QUARTZ)
+        m.cyl(axis,0.219,0.041,0.032,42,CERAMIC)
+        m.torus(axis,0.412,0.009,56,8,INK)
+        block(mut m,x,0.87,0.68,0.217,0.27,0.081,0.028,RUBBER)
+        block(mut m,x,0.937,0.68,0.149,0.183,0.093,0.022,if i==0 { AMBER } else { DIAL })
+        strip(mut m,x,0.994,0.69,0.078,0.016,INK)
+    }
+    m
+}

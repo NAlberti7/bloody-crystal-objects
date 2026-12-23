@@ -1,0 +1,96 @@
+/// Procedural noise: gradient, value, cellular and their fractal sums.
+namespace pelagic
+
+@inline(always) @overflow(wrap) priv fn lat(x: i32, y: i32, z: i32) -> u32 {
+    let h = x.to_u32() * 0x8da6b343 ^ y.to_u32() * 0xd8163841 ^ z.to_u32() * 0xcb1ab31f
+    h = h ^ (h >> 15)
+    h = h * 0x2c1b3c6d
+    h ^ (h >> 12)
+}
+@inline(always) priv fn fade(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+@inline(always) priv fn us(x: u32) -> simd<u32, 4> { std.simd.u32x4.splat(x) }
+/// Four corners of a lattice cell at once: hash, pick a gradient, and dot it with the offset.
+@inline(always) @overflow(wrap) priv fn corners(hx: simd<u32, 4>, hy: simd<u32, 4>, hz: u32, x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>) -> simd<f32, 4> {
+    let h = hx ^ hy ^ us(hz)
+    h = h ^ (h >> us(15))
+    h = h * us(0x2c1b3c6d)
+    h = h ^ (h >> us(12))
+    let u = std.simd.f32x4.select((h & us(8)) == us(0), x, y)
+    let v = std.simd.f32x4.select((h & us(12)) == us(0), y, std.simd.f32x4.select((h & us(13)) == us(12), x, z))
+    std.simd.f32x4.select((h & us(1)) == us(0), u, sp(0.0) - u) + std.simd.f32x4.select((h & us(2)) == us(0), v, sp(0.0) - v)
+}
+
+/// Gradient noise in about `[-1, 1]`.
+@overflow(wrap) pub fn noise(p: simd<f32, 4>) -> f32 {
+    let fx = std.f32.floor(vx(p))
+    let fy = std.f32.floor(vy(p))
+    let fz = std.f32.floor(vz(p))
+    let x = vx(p) - fx
+    let y = vy(p) - fy
+    let z = vz(p) - fz
+    let i = fx.to_i32().to_u32() * 0x8da6b343
+    let j = fy.to_i32().to_u32() * 0xd8163841
+    let k = fz.to_i32().to_u32() * 0xcb1ab31f
+    let i1 = i + 0x8da6b343
+    let j1 = j + 0xd8163841
+    let hx = std.simd.u32x4.from_array([i, i1, i, i1])
+    let hy = std.simd.u32x4.from_array([j, j, j1, j1])
+    let ax = v4(x, x - 1.0, x, x - 1.0)
+    let ay = v4(y, y, y - 1.0, y - 1.0)
+    let lo = corners(hx, hy, k, ax, ay, sp(z))
+    let hi = corners(hx, hy, k + 0xcb1ab31f, ax, ay, sp(z - 1.0))
+    let q = lo + (hi - lo) * sp(fade(z))
+    let u = fade(x)
+    let v = fade(y)
+    dot4(q, v4((1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v))
+}
+@inline(always) priv fn dot4(a: simd<f32, 4>, b: simd<f32, 4>) -> f32 { std.simd.f32x4.reduce_add(a * b) }
+/// Fractal Brownian motion with `oct` octaves.
+pub fn fbm(p: simd<f32, 4>, oct: u32) -> f32 {
+    let q = p
+    let a: f32 = 0.5
+    let s: f32 = 0.0
+    for _ in 0..oct {
+        s += a * noise(q)
+        a *= 0.5
+        q = v3(vy(q) * 1.6 + vz(q) * 1.2 + 17.3, vz(q) * 1.6 - vx(q) * 1.2 + 4.1, vx(q) * 1.5 - vy(q) * 1.3 + 9.7)
+    }
+    s
+}
+/// Sharp-crested fractal noise in `[0, 1]`.
+pub fn ridged(p: simd<f32, 4>, oct: u32) -> f32 {
+    let q = p
+    let a: f32 = 0.5
+    let s: f32 = 0.0
+    for _ in 0..oct {
+        s += a * (1.0 - fabs(noise(q)))
+        a *= 0.5
+        q = q * sp(2.03) + v3(11.7, 3.1, 7.9)
+    }
+    s
+}
+@derive(Copy)
+pub struct Cell { f1: f32, f2: f32, id: u32 }
+/// Worley noise: distances to the two nearest feature points and the nearest one's id.
+@overflow(wrap) pub fn cells(p: simd<f32, 4>) -> Cell {
+    let fx = std.f32.floor(vx(p))
+    let fy = std.f32.floor(vy(p))
+    let fz = std.f32.floor(vz(p))
+    let best = Cell { f1: 9.0, f2: 9.0, id: 0 }
+    for a in 0u32..3 {
+        for b in 0u32..3 {
+            for c in 0u32..3 {
+                let ai = a.to_i32() - 1
+                let bi = b.to_i32() - 1
+                let ci = c.to_i32() - 1
+                let h = lat(fx.to_i32() + ai, fy.to_i32() + bi, fz.to_i32() + ci)
+                let q = v3(fx + ai.to_f32() + unit(hash1(h)), fy + bi.to_f32() + unit(hash1(h ^ 0x55)), fz + ci.to_f32() + unit(hash1(h ^ 0xaa)))
+                let e = q - p
+                let d = dot(e, e)
+                if d < best.f1 { best = Cell { f1: d, f2: best.f1, id: h } } else if d < best.f2 { best.f2 = d }
+            }
+        }
+    }
+    Cell { f1: best.f1.sqrt(), f2: best.f2.sqrt(), id: best.id }
+}

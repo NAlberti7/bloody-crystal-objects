@@ -1,0 +1,48 @@
+/// Project the visible key caps from the exact same camera as the live loop.
+/// Screen units are thousandths of the frame height on a 2000 by 1000 plate.
+namespace pelagic
+
+priv fn xy(c: Cam, x: Xf, a: f32, b: f32, z: f32) -> str {
+    let f = norm(c.q0-c.p0)
+    let right = norm(cross(f,c.up))
+    let up = cross(right,f)
+    let p = xf_pt(x,v3(a,b,z))-c.p0
+    let k = 500.0/(dot(f,p)*c.zoom)
+    let u = (1000.5+dot(p,right)*k).to_i32()
+    let v = (500.5-dot(p,up)*k).to_i32()
+    "$u,$v"
+}
+
+pub fn project_keys() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = World.new()
+    let k = build_synth(mut w)
+    std.sys.Stdio.write_out("[")?
+    for f in 0..LOOP_FRAMES {
+        let s = pose_at(w,k,f.to_f32(),true)
+        if f>0 { std.sys.Stdio.write_out(",\n")? }
+        std.sys.Stdio.write_out("[")?
+        // Mesh order is chromatic, starting at F3.
+        for id in 4u64..21 {
+            let key = s.insts[id]
+            let black = key.mesh==k.black
+            let c = s.cam
+            let x = key.x0
+            let r: f32 = if black { 0.129 } else { 0.281 }
+            let h: f32 = if black { 0.103 } else { 0.129 }
+            let end: f32 = if black { 1.235 } else { 2.026 }
+            let front: f32 = if black { -0.061 } else { -0.104 }
+            let a = xy(c,x,-r,h,0.0)
+            let b = xy(c,x,r,h,0.0)
+            let d = xy(c,x,r,h,end)
+            let e = xy(c,x,-r,h,end)
+            let g = xy(c,x,-r,front,end)
+            let j = xy(c,x,r,front,end)
+            let l = xy(c,x,r,front,0.0)
+            let m = xy(c,x,0.0,h,end*0.81)
+            if id>4 { std.sys.Stdio.write_out(",")? }
+            std.sys.Stdio.write_out("[$a,$b,$d,$e,$g,$j,$l,$m]")?
+        }
+        std.sys.Stdio.write_out("]")?
+    }
+    std.sys.Stdio.write_out("]\n")?
+}

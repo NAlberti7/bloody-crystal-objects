@@ -1,0 +1,91 @@
+namespace pelagic
+
+/// Intersections of two curved wave fronts. s is a full turn per loop.
+pub fn flux(p: simd<f32,4>, s: f32) -> f32 {
+    let x = vx(p)*3.84 + vy(p)*3.45
+    let z = vz(p)*4.22 + vy(p)*1.26
+    let a = (x*0.81+z*0.44+s).sin()+0.65*(z*1.17-x*0.31-s).cos()
+    let b = (x*0.32-z*0.81+1.85*a+s).cos()+0.73*(x*1.13+z*0.56+0.74*a-s).sin()
+    let u = (x+0.93*b+s).sin() + (z-0.94*a-s).cos()
+    let v = (0.82*x-0.76*z+0.78*a-s).cos()+0.71*(0.74*z+1.08*x+0.74*b+s).cos()
+    let k = sq(u)*1.46+sq(v)
+    0.38*gauss(k,1.26)+0.76*gauss(k,0.32)+1.06*gauss(k,0.094)
+}
+
+/// A wide, diffuse penumbra from the suspended case on the seabed.
+pub fn water(p: simd<f32,4>, s: f32) -> simd<f32,4> {
+    let u = vx(p)*0.738-vz(p)*0.675
+    let v = vx(p)*0.675+vz(p)*0.738
+    let mist = noise(p*sp(0.29)+v3(s.cos()*0.2,s.sin()*0.45,0.0))
+    let streak = gauss(u+3.95-v*0.072-s.sin()*0.25,1.57)
+    let upper = gauss(v+15.7,5.89)*gauss(u+4.26,6.95)
+    let fog = v3(0.046,0.068,0.064)+v3(0.040,0.064,0.068)*sp(upper*(1.27+streak))
+    let near = gauss(u+1.91,5.89)*gauss(v-0.604,5.02)
+    let glint = flux(p*sp(0.28),s)*0.015
+    let stone = v3(0.076,0.111,0.103)*sp(0.55+near*1.51+glint+0.06*mist)
+    stone = stone + v3(0.053,0.035,0.009)*sp(smooth(0.4,4.19,v)*streak)
+    let drift = 0.13*(s*2.0).sin()
+    let dx = fabs(u-(v-1.0)*0.701-1.53-drift)-4.27
+    let dz = fabs(v+0.064*u-3.27+drift)-2.42
+    let sdf = (sq(fmax(0.0,dx))+sq(fmax(0.0,dz))).sqrt()+fmin(0.0,fmax(dx,dz))-0.63
+    let d = sdf + 0.153*mist+0.039*noise(p*sp(1.78))
+    let shade = 0.222+0.55*smooth(-0.39,0.45,d)+0.228*smooth(-0.7,1.7,d)
+    stone = stone*sp(shade)+v3(0.023,0.036,0.029)*sp(gauss(d+0.54,0.177)*gauss(u+1.79,1.32))
+    let shaft = u-0.264*v+2.574+0.171*s.sin()
+    let rays = (gauss(shaft,1.451)+0.22*gauss(shaft-1.42,0.17)+0.32*gauss(shaft+1.93,0.379))*smooth(-2.21,-14.49,v)
+    (mix3(fog,stone,smooth(-8.1,0.25,v))+v3(0.041,0.057,0.054)*sp(rays)) * sp(1.0+0.069*mist+0.012*noise(p*sp(2.1)))
+}
+
+/// Specular environment. Each lobe is the reflection of a light shaft, with
+/// angular spread widened by the material roughness. No HDR image is loaded.
+@inline(always) priv fn line_lobe(c: f32, width: f32, blur: f32) -> f32 {
+    let k = width+blur
+    let x = c/k
+    if fabs(x)>3.0 { 0.0 } else { gauss(x,1.0)*width/k }
+}
+
+pub fn glints(p: simd<f32,4>, d: simd<f32,4>, b: f32, time: f32) -> simd<f32,4> {
+    let x = vx(d)+vx(p)*0.018
+    let y = vy(d)+vy(p)*0.016
+    let z = vz(d)+vz(p)*0.022
+    let a = time.sin()*0.021
+    let warm = v3(1.0,0.897,0.691)
+    let ice = v3(0.689,0.925,1.0)
+    let env = v3(0.022,0.041,0.039)*sp(0.54+sat(y+0.37)*1.54)
+    if x < 0.1 {
+        let l = y-0.432+0.204*z-0.10*x+a
+        let band = (line_lobe(l,0.033,b)*39.4+line_lobe(l-0.094,0.008,b)*12.7)*gauss(z-0.19,0.566)
+        let edge = line_lobe(x+0.811+0.132*z-a,0.028,b)*gauss(z+0.156,0.414)*smooth(0.0,0.341,y)
+        let sun = line_lobe(y-0.527-0.16*z+a,0.043,b)*line_lobe(z-0.102-a,0.109,b)
+        let soft = gauss(y-0.58,0.236)*gauss(z+0.16,0.306)*1.76
+        env = env+warm*sp(band+edge*15.9+sun*299.0+soft)
+        let pool = line_lobe(z-0.53+0.16*y,0.036,b)*gauss(y-0.24,0.723)
+        env = env+ice*sp(pool*14.2)
+        let spot = gauss(vx(p)-0.56*vz(p)+3.25-0.31*time.sin(),1.59)
+        let strip = line_lobe(z+0.455+0.12*y-a,0.012,b)*gauss(y-0.59,0.116)
+        let line = line_lobe(x+0.71-y*0.126,0.022,b)*gauss(z+0.31,0.413)*smooth(0.28,0.53,y)
+        let broad = gauss(y-0.71,0.126)*gauss(z+0.37,0.281)
+        env = env + warm*sp((strip*31.0+line*7.5+broad*1.34)*(0.030+spot))
+        let flash = line_lobe(y-0.732-0.17*z,0.043,b)*line_lobe(z+0.36,0.083,b)
+        env = env + warm*sp(flash*54.0*spot)
+    }
+    if z < 0.13 {
+        let r = line_lobe(y-0.37+0.12*x-a,0.025,b)*gauss(x-0.311,0.58)
+        let sliver = line_lobe(x-0.407-0.21*y,0.009,b)*gauss(y+0.094,0.584)
+        let blue = gauss(x+0.107,0.64)*gauss(y-0.50,0.32)
+        env = env+ice*sp(r*8.26+sliver*13.4+blue*0.45)
+    }
+    if x > 0.0 {
+        let amber = line_lobe(z+0.357-0.16*y,0.021,b)*gauss(y+0.422,0.526)
+        env = env + v3(1.0,0.242,0.021)*sp(amber*8.3)
+        env = env + warm*sp(line_lobe(y+0.19+z*0.260,0.016,b)*gauss(z-0.24,0.61)*6.61)
+    }
+    if y>0.0 {
+        let sheen = line_lobe(y-0.828+0.11*z,0.009,b)*gauss(x+0.664,0.25)*gauss(z+0.224,0.35)
+        env = env + ice*sp(1.05*sheen)
+    }
+    let slice = line_lobe(0.557+x+0.12*z,0.013,b)*gauss(y-0.39,0.46)*smooth(0.2,0.7,z)
+    let spike = line_lobe(z-0.706-0.24*x,0.026,b)*gauss(y+0.52,0.25)
+    let beat = 0.79+0.36*(time+vx(p)*2.159+vz(p)*2.87).cos()
+    env+warm*sp((slice*15.0+spike*1.07)*beat)
+}

@@ -1,0 +1,117 @@
+/// Anodized aluminium, turned knobs and a tiny phosphor display.
+namespace pelagic
+
+priv fn dial(mut m: Mesh, x: f32, z: f32, r: f32, a: f32) {
+    let h = r*2.53
+    drum(mut m,x,0.011,z,r+0.041,0.020,RUBBER)
+    drum(mut m,x,0.028,z,r+0.018,0.026,BRASS)
+    drum(mut m,x,0.044,z,r+0.014,0.024,TITAN)
+    drum(mut m,x,0.054+h*0.5,z,r,h,DIAL)
+    drum(mut m,x,h+0.054,z,r*0.96,0.026,SILVER)
+    drum(mut m,x,h+0.070,z,r*0.91,0.022,TITAN)
+    m.torus(move_by(x,h*0.22,z),r,0.007,40,8,BRASS)
+    for j in 0u32..21 {
+        let b = -2.40+0.24*j.to_f32()
+        let mark = mul(move_by(x,0.002,z),rot_y(b))
+        let l: f32 = if j%5==0 { 0.061 } else { 0.026 }
+        m.rbox(mul(mark,move_by(0.0,0.0,-r-0.070-l*0.5)),0.005,0.001,l*0.5,0.0,INK)
+    }
+    let turn = mul(move_by(x,h+0.083,z),rot_y(a))
+    m.rbox(mul(turn,move_by(0.0,0.0,-r*0.64)),0.009,0.002,r*0.27,0.0,INK)
+}
+priv fn toggle(mut m: Mesh, x: f32, z: f32, id: u32) {
+    block(mut m,x,0.031,z,0.157,0.198,0.057,0.012,RUBBER)
+    block(mut m,x,0.091,z,0.122,0.165,0.094,0.015,if id%2==0 { COPPER } else { TIN })
+    strip(mut m,x,0.14,z,0.084,0.029,if id==0 { FIRE } else { INK })
+}
+
+pub fn panel(mut w: World) -> Mesh {
+    let m = Mesh.new()
+    casewall(mut m,3.340,0.941,0.218,0.097,-0.192,0.139,CRYSTAL)
+    block(mut m,0.0,-0.331,0.0,6.48,1.702,0.485,0.109,TITAN)
+    block(mut m,0.0,-0.104,0.0,6.675,1.877,0.167,0.079,SILVER)
+    block(mut m,0.0,-0.037,0.0,6.562,1.803,0.074,0.035,FACE)
+    for s in [-1.0f32,1.0f32] {
+        for a in [-1.0f32,1.0f32] { screw(mut m,3.14*s,0.002,0.758*a,0.043) }
+        strip(mut m,0.0,0.002,s*0.827,6.192,0.007,TIN)
+    }
+    for x in [-2.107f32,-0.476f32,1.604f32,2.514f32] { strip(mut m,x,0.002,0.0,0.007,1.644,TIN) }
+    for i in 0u32..6 {
+        let x = match i { 0 => -1.717f32, 1 => -0.922f32, 2 => -0.118f32, 3 => 0.552f32, 4 => 1.222f32, _ => 2.044f32 }
+        let r: f32 = if i<2 || i==5 { 0.193 } else { 0.155 }
+        dial(mut m,x,-0.063,r,rnd_in(i,71,-2.29,2.11))
+        let text = match i { 0 => "TUNE", 1 => "MORPH", 2 => "CUTOFF", 3 => "RES", 4 => "DEPTH", _ => "MAIN" }
+        legend(mut w,text,x,0.352,0.061)
+        drum(mut m,x-0.185,0.008,-0.616,0.026,0.017,if i%3==0 { FIRE } else { LED })
+        strip(mut m,x+0.044,0.003,-0.618,0.294,0.024,INK)
+        for k in 0u32..5 { strip(mut m,x-0.089+k.to_f32()*0.063,0.003,-0.549,0.009,0.039,INK) }
+    }
+    legend(mut w,"WAVETABLE", -2.626,-0.601,0.066)
+    block(mut m,-2.633,0.010,-0.105,0.925,0.599,0.035,0.017,TIN)
+    block(mut m,-2.633,0.033,-0.105,0.898,0.573,0.035,0.015,RUBBER)
+    strip(mut m,-2.633,0.053,-0.105,0.842,0.505,SCOPE)
+    legend(mut w,"PELAGIC",-2.633,0.390,0.113)
+    legend(mut w,"POLYPHONIC  01",-2.633,0.620,0.051)
+    legend(mut w,"OSC", -1.740,0.653,0.080)
+    legend(mut w,"FILTER  /  MODULATION", 0.534,0.676,0.064)
+    legend(mut w,"OUTPUT", 2.057,0.673,0.062)
+    legend(mut w,"AUX", 2.839,0.676,0.063)
+    toggle(mut m,-1.311,0.541,0)
+    toggle(mut m,-1.068,0.541,1)
+    for i in 0u32..3 {
+        let z = -0.560+i.to_f32()*0.335
+        toggle(mut m,2.958,z,i+1)
+        drum(mut m,2.701,0.034,z,0.071,0.072,BRASS)
+        drum(mut m,2.701,0.074,z,0.040,0.031,if i==0 { FIRE } else { RUBBER })
+    }
+    for j in 0u32..18 {
+        let x = -3.108+0.357*j.to_f32()
+        let z: f32 = -1.060
+        let h = rnd_in(j,34,-0.061,0.071)
+        drum(mut m,x,h-0.17,z,0.084,0.307,TITAN)
+        drum(mut m,x,h,z,0.066,0.041,if j%3==0 { BRASS } else { TIN })
+        cable(mut m,v3(x,h,z),v3(x+0.041,h+0.263,z-0.082),v3(x+0.26,h-0.143,z-0.132),v3(x+0.278,h,z),0.012,if j%3==1 { COPPER } else { TIN })
+    }
+    // Patch sockets on the right cheek.
+    for j in 0u32..5 {
+        let xf = mul(move_by(3.24,-0.363,-0.649+0.316*j.to_f32()),rot_z(-PI*0.5))
+        m.cyl(xf,0.119,0.076,0.012,8,BRASS)
+        m.cyl(mul(xf,move_by(0.0,0.078,0.0)),0.077,0.006,0.002,20,RUBBER)
+    }
+    m
+}
+
+/// Rack of daughterboards, transistor packages and tiny solder joints.
+pub fn bridge() -> Mesh {
+    let m = Mesh.new()
+    block(mut m,0.0,0.789,-0.086,6.601,0.698,0.263,0.037,BOARD)
+    block(mut m,0.0,0.937,-0.084,6.644,0.611,0.043,0.021,BOARD)
+    block(mut m,0.0,0.954,0.213,6.571,0.018,0.036,0.008,BRASS)
+    for j in 0u32..10 {
+        let x = -2.902+0.641*j.to_f32()
+        // Each lamp is directly above its key, even though the chips
+        // themselves are evenly spaced across the whole circuit board.
+        drum(mut m,key_x(j),1.022,0.186,0.024,0.036,NOTE+j)
+        block(mut m,x,0.994,0.06,0.394,0.205,0.079,0.017,if j==2 || j==9 { COPPER } else { RUBBER })
+        for k in 0u32..6 {
+            let a = x-0.156+k.to_f32()*0.062
+            block(mut m,a,0.991,0.176,0.026,0.091,0.057,0.009,TIN)
+            strip(mut m,a,1.035,0.052,0.008,0.069,TIN)
+        }
+        for k in 0u32..3 {
+            let a = x-0.166+0.158*k.to_f32()
+            let z = -0.167
+            drum(mut m,a,1.009,z,0.057,0.136,if j%3==0 { COPPER } else { TITAN })
+            drum(mut m,a,1.083,z,0.051,0.017,SILVER)
+        }
+        for k in 0u32..4 {
+            let a = x+0.249+0.004*k.to_f32()
+            m.torus(mul(move_by(a,1.019,0.151-0.085*k.to_f32()),rot_x(PI*0.5)),0.044,0.012,14,7,BRASS)
+        }
+    }
+    for j in 0u32..13 {
+        let x = j.to_f32()*0.495-3.02
+        cable(mut m,v3(x,0.95,-0.165),v3(x+0.423,1.331,-0.14),v3(x-0.23,1.01,-0.327),v3(x+0.230,1.01,-0.568),0.013,if j%4==0 { COPPER } else { TIN })
+    }
+    m
+}

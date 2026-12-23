@@ -1,0 +1,209 @@
+namespace pelagic
+
+/// A camera ray through image position (x, y) in pixels.
+pub fn cam_ray(c: Cam, w: u32, h: u32, x: f32, y: f32, lens: P2) -> (simd<f32, 4>, simd<f32, 4>) {
+    let p = c.p0
+    let q = c.q0
+    let z = norm(q - p)
+    let r = norm(cross(z, c.up))
+    let u = cross(r, z)
+    let sx = (2.0 * x / w.to_f32() - 1.0) * c.zoom
+    let sy = (1.0 - 2.0 * y / h.to_f32()) * c.zoom * h.to_f32() / w.to_f32()
+    let d = z + r * sp(sx) + u * sp(sy)
+    if c.lens <= 0.0 { return (p, norm(d)) }
+    let f = p + d * sp(c.focus)
+    let k = disk(lens)
+    let o = p + r * sp(k.x * c.lens) + u * sp(k.y * c.lens)
+    (o, norm(f - o))
+}
+
+@inline(always) pub fn with_w(a: simd<f32, 4>, w: f32) -> simd<f32, 4> { v4(vx(a), vy(a), vz(a), w) }
+
+pub struct Plate { w: u32, h: u32, px: Vec<simd<f32, 4>> }
+
+pub fn Plate.new(w: u32, h: u32) -> Plate {
+    let p = Vec.with_capacity<simd<f32, 4>>((w * h).to_u64())
+    for _ in 0..w * h { p.push(sp(0.0)) }
+    Plate { w, h, px: move p }
+}
+/// How a shot is developed.
+@derive(Copy)
+pub struct Grade {
+    exposure: f32
+    bloom: f32
+    /// Horizontal anamorphic flare from very bright pixels.
+    streak: f32
+    contrast: f32
+    sat: f32
+    tint: simd<f32, 4>
+    lift: simd<f32, 4>
+    vignette: f32
+    fringe: f32
+    grain: f32
+    fade: f32
+}
+pub fn grade() -> Grade {
+    Grade { exposure: 1.5, bloom: 0.06, streak: 0.0, contrast: 1.13, sat: 1.05, tint: g3(1.0), lift: sp(0.0), vignette: 0.35, fringe: 0.0008, grain: 0.022, fade: 1.0 }
+}
+
+@inline(always) priv fn Plate.get(p: Plate, x: i32, y: i32) -> simd<f32, 4> {
+    let i = if x < 0 { 0 } else if x >= p.w.to_i32() { p.w.to_i32() - 1 } else { x }
+    let j = if y < 0 { 0 } else if y >= p.h.to_i32() { p.h.to_i32() - 1 } else { y }
+    p.px[(j * p.w.to_i32() + i).to_u64()]
+}
+/// Bilinear lookup at normalised coordinates.
+pub fn Plate.at(p: Plate, u: f32, v: f32) -> simd<f32, 4> {
+    let x = u * p.w.to_f32() - 0.5
+    let y = v * p.h.to_f32() - 0.5
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let i = fx.to_i32()
+    let j = fy.to_i32()
+    let a = x - fx
+    let b = y - fy
+    mix3(mix3(p.get(i, j), p.get(i + 1, j), a), mix3(p.get(i, j + 1), p.get(i + 1, j + 1), a), b)
+}
+priv fn halve(p: Plate) -> Plate needs { std.tasks.Tasks } {
+    let o = Plate.new((p.w + 1) / 2, (p.h + 1) / 2)
+    let ow = o.w
+    std.tasks.par_for_chunks_mut<simd<f32, 4>>(mut o.px.items.view_of_mut(), ow.to_u64(), { y: u64, mut row: [simd<f32, 4>] =>
+        for x in 0..row.len() {
+            let i = x.to_i32() * 2
+            let j = y.to_i32() * 2
+            // 4x4 tent, soft enough to hide the pyramid
+            let c = sp(0.0)
+            for b in 0i32..4 {
+                for a in 0i32..4 {
+                    let k = (if a == 0 || a == 3 { 1.0 } else { 3.0 }) * (if b == 0 || b == 3 { 1.0 } else { 3.0 }) / 64.0
+                    c = c + p.get(i + a - 1, j + b - 1) * sp(k)
+                }
+            }
+            row[x] = c
+        }
+    })
+    o
+}
+@inline(always) priv fn tone(c: simd<f32, 4>) -> simd<f32, 4> {
+    // the ACES reference and output transforms, fitted by Stephen Hill
+    let r = vx(c)
+    let g = vy(c)
+    let b = vz(c)
+    let i = v3(0.59719 * r + 0.35458 * g + 0.04823 * b, 0.07600 * r + 0.90834 * g + 0.01566 * b, 0.02840 * r + 0.13383 * g + 0.83777 * b)
+    let a = i * (i + g3(0.0245786)) - g3(0.000090537)
+    let d = i * (i * sp(0.983729) + g3(0.4329510)) + v4(0.238081, 0.238081, 0.238081, 1.0)
+    let q = a / d
+    let x = vx(q)
+    let y = vy(q)
+    let z = vz(q)
+    v3(1.60475 * x - 0.53108 * y - 0.07367 * z, 1.10813 * y - 0.10208 * x - 0.00605 * z, 1.07602 * z - 0.00327 * x - 0.07276 * y)
+}
+@inline(always) priv fn srgb(x: f32) -> f32 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 } }
+
+/// Contrast around middle grey that bends toward black instead of cutting it off.
+@inline(always) priv fn slope(x: f32, k: f32) -> f32 { if x <= 0.0 { 0.0 } else { 0.18 * std.f32.pow(x * 5.5555556, k) } }
+
+/// Scatter the highest-energy highlights into adjacent pixels, using a
+/// short lens point-spread function and a second, wider warm glow.
+pub fn halation(mut p: Plate) needs { std.tasks.Tasks } {
+    let lights = Plate.new(p.w,p.h)
+    let w = p.w
+    let h = p.h
+    std.tasks.par_for_chunks_mut<simd<f32,4>>(mut lights.px.items.view_of_mut(),w.to_u64(),{ y: u64, mut row: [simd<f32,4>] =>
+        for x in 0..row.len() {
+            let c = p.px[y*row.len()+x]
+            let v = fmax(0.0,lum(c)-1.21)
+            row[x] = c*sp(v/(v+1.21))
+        }
+    })
+    let a = halve(lights)
+    let b = halve(a)
+    let c = halve(b)
+    let d = halve(c)
+    let e = halve(d)
+    std.tasks.par_for_chunks_mut<simd<f32,4>>(mut p.px.items.view_of_mut(),w.to_u64(),{ y: u64, mut row: [simd<f32,4>] =>
+        let v = (y.to_f32()+0.5)/h.to_f32()
+        for x in 0..row.len() {
+            let u = (x.to_f32()+0.5)/w.to_f32()
+            let small = a.at(u,v)*sp(0.18)+b.at(u,v)*sp(0.21)
+            let big = c.at(u,v)*sp(0.24)+d.at(u,v)*sp(0.25)+e.at(u,v)*sp(0.16)
+            row[x] = row[x]+small*sp(0.78)+big*v3(0.825,0.750,0.562)
+        }
+    })
+}
+
+/// Bloom, flare, fringing, vignette, tone curve, colour, grain: linear light to 8-bit RGBA.
+/// `bars` rows of black are added above and below.
+pub fn develop(p: Plate, g: Grade, frame: u32, bars: u32) -> Vec<u8> needs { std.tasks.Tasks } {
+    let pyr: Vec<Plate> = []
+    let cur = halve(p)
+    for _ in 0u32..6 {
+        let nx = halve(cur)
+        pyr.push(move cur)
+        cur = move nx
+    }
+    // streaks: a very wide horizontal blur of the highlights at quarter size
+    let fl = Plate.new(pyr[1].w, pyr[1].h)
+    if g.streak > 0.0 {
+        let s = pyr[1].clone()
+        let fw = fl.w.to_u64()
+        std.tasks.par_for_chunks_mut<simd<f32, 4>>(mut fl.px.items.view_of_mut(), fw, { y: u64, mut row: [simd<f32, 4>] =>
+            let k = std.f32.pow(0.02, 1.0 / (0.30 * row.len().to_f32()))
+            let a = sp(0.0)
+            for x in 0..row.len() {
+                a = a * sp(k) + bright(s.px[y * row.len() + x], g.exposure) * sp(1.0 - k)
+                row[x] = a
+            }
+            a = sp(0.0)
+            for q in 0..row.len() {
+                let x = row.len() - 1 - q
+                a = a * sp(k) + bright(s.px[y * row.len() + x], g.exposure) * sp(1.0 - k)
+                row[x] = row[x] + a
+            }
+        })
+    }
+    let hh = p.h + 2 * bars
+    let out = Vec.with_capacity<u8>((p.w * hh * 4).to_u64())
+    for _ in 0..p.w * hh * 4 { out.push(0) }
+    let asp = p.h.to_f32() / p.w.to_f32()
+    std.tasks.par_for_chunks_mut<u8>(mut out.items.view_of_mut(), (p.w * 4).to_u64(), { yy: u64, mut row: [u8] =>
+        for xx in 0..p.w.to_u64() {
+            row[xx * 4 + 3] = 255
+            if yy < bars.to_u64() || yy >= (p.h + bars).to_u64() { continue }
+            let y = yy - bars.to_u64()
+            let u = (xx.to_f32() + 0.5) / p.w.to_f32()
+            let v = (y.to_f32() + 0.5) / p.h.to_f32()
+            let cx = u - 0.5
+            let cy = (v - 0.5) * asp
+            let r2 = cx * cx + cy * cy
+            let c = p.px[y * p.w.to_u64() + xx] * v4(1.0, 1.0, 1.0, 0.0)
+            if g.fringe > 0.0 {
+                let k = g.fringe * r2 * 4.0
+                let a = p.at(u + cx * k, v + (v - 0.5) * k)
+                let b = p.at(u - cx * k, v - (v - 0.5) * k)
+                c = v3(vx(a), vy(c), vz(b))
+            }
+            let b = sp(0.0)
+            for l in pyr { b = b + l.at(u, v) }
+            c = mix3(c, b * sp(1.0 / 6.0), g.bloom)
+            if g.streak > 0.0 { c = c + fl.at(u, v) * v3(0.35, 0.55, 1.0) * sp(g.streak) }
+            let vg = 1.0 / sq(1.0 + r2 * g.vignette * 2.6)
+            c = c * g.tint * sp(g.exposure * vg * g.fade)
+            c = tone(c * sp(1.25))
+            let l = lum(c)
+            c = g3(l) + (c - g3(l)) * sp(g.sat)
+            c = v3(slope(vx(c), g.contrast), slope(vy(c), g.contrast), slope(vz(c), g.contrast)) + g.lift * sp(1.0 - sat(l * 3.0)) * sp(g.fade)
+            let h = hash3(xx.to_u32(), y.to_u32(), frame)
+            let nz = (unit(h) + unit(hash1(h)) - 1.0) * g.grain * (0.35 + 0.65 * (1.0 - sat(l)))
+            for q in 0u64..3 {
+                let e = srgb(sat(if q == 0 { vx(c) } else if q == 1 { vy(c) } else { vz(c) }))
+                row[xx * 4 + q] = (clamp(e + nz * (0.25 + e), 0.0, 1.0) * 255.0 + 0.5).to_u8()
+            }
+        }
+    })
+    out
+}
+
+@inline(always) priv fn bright(c: simd<f32, 4>, k: f32) -> simd<f32, 4> {
+    let m = hmax(c) * k
+    if m < 2.0 { sp(0.0) } else { c * sp(fmin((m - 2.0) / m, 1.0) * fmin(1.0, 30.0 / m)) }
+}

@@ -1,0 +1,106 @@
+/// A persistent world with separate poses for the shutter samples of a frame.
+namespace pelagic
+
+pub struct World { meshes: Vec<Mesh>, blas: Vec<Blas>, paints: Vec<Paint>, tex: Vec<Tex> }
+
+pub fn World.new() -> World { World { meshes: [], blas: [], paints: [], tex: [] } }
+pub fn World.put(mut w: World, move m: Mesh) -> u32 {
+    w.blas.push(Blas.build(m))
+    w.meshes.push(move m)
+    (w.meshes.len() - 1).to_u32()
+}
+pub fn World.paint(mut w: World, p: Paint) -> u32 {
+    w.paints.push(p)
+    (w.paints.len() - 1).to_u32()
+}
+
+pub const CAMERA_RAY: u32 = 1
+pub const SHADOW_RAY: u32 = 2
+pub const MIRROR_RAY: u32 = 4
+pub const SEE_ALL: u32 = 7
+pub const NO_SHADOW: u32 = CAMERA_RAY
+
+@derive(Copy)
+pub struct Inst { mesh: u32, x0: Xf, inv: Xf, mask: u32 }
+
+pub fn put(mesh: u32, x: Xf) -> Inst {
+    Inst { mesh, x0:x, inv:inverse(x), mask:SEE_ALL }
+}
+
+@derive(Copy)
+pub struct Cam {
+    p0: simd<f32, 4>
+    q0: simd<f32, 4>
+    up: simd<f32, 4>
+    /// Half-width of the image plane at distance one.
+    zoom: f32
+    lens: f32
+    focus: f32
+}
+/// `fov` is the horizontal field of view in degrees.
+pub fn camera(p: simd<f32, 4>, q: simd<f32, 4>, fov: f32) -> Cam {
+    Cam { p0: p, q0: q, up: v3(0.0, 1.0, 0.0), zoom: (fov * PI / 360.0).tan(), lens: 0.0, focus: len(q - p) }
+}
+
+pub struct Stage {
+    insts: Vec<Inst>
+    tlas: Tree
+    cam: Cam
+    /// Cyclic phase in radians.
+    t: f32
+    live: bool
+}
+
+pub fn Stage.new(cam: Cam) -> Stage {
+    Stage { insts: [], tlas: Tree { nodes: [], packs: [], bound: Box3.none() }, cam, t: 0.0, live:false }
+}
+
+priv fn inst_box(b: Box3, x: Xf) -> Box3 {
+    let c = (b.lo + b.hi) * sp(0.5)
+    let h = (b.hi - b.lo) * sp(0.5)
+    let p = xf_pt(x, c)
+    let e = vabs(x.x) * sp(vx(h)) + vabs(x.y) * sp(vy(h)) + vabs(x.z) * sp(vz(h))
+    Box3 { lo: p - e, hi: p + e }
+}
+/// Builds the top level tree. Call after the last instance is placed.
+pub fn Stage.seal(mut s: Stage, w: World) {
+    let boxes: Vec<Box3> = Vec.with_capacity<Box3>(s.insts.len())
+    for i in s.insts {
+        let b = w.blas[i.mesh.to_u64()].tree.bound
+        boxes.push(inst_box(b, i.x0))
+    }
+    s.tlas = Tree.build(boxes)
+}
+
+/// Finds the closest hit (or, for shadow rays, any hit) nearer than `h.t`.
+pub fn cast(w: World, s: Stage, o: simd<f32, 4>, d: simd<f32, 4>, kind: u32, mut h: Hit) -> bool {
+    if s.tlas.nodes.len() == 0 { return false }
+    let r = widen(o, d)
+    let st: [u32; 96] = [0u32; 96]
+    let sd: [f32; 96] = [0.0f32; 96]
+    let top: u64 = 1
+    let found = false
+    let any = kind == SHADOW_RAY
+    while top > 0 {
+        top -= 1
+        if sd[top] >= h.t { continue }
+        let k = st[top]
+        if k & LEAF == 0 {
+            top = visit(s.tlas.nodes[k.to_u64()], r, h.t, mut st, mut sd, top)
+            continue
+        }
+        let pack = s.tlas.packs[(k & 0x7fffffff).to_u64()]
+        for j in 0u64..4 {
+            let id = pack[j]
+            if id == NONE { break }
+            let i = s.insts[id.to_u64()]
+            if i.mask & kind == 0 { continue }
+            let inv = i.inv
+            if Blas.hit(w.blas[i.mesh.to_u64()], xf_pt(inv, o), xf_dir(inv, d), mut h, id, any) {
+                found = true
+                if any { return true }
+            }
+        }
+    }
+    found
+}

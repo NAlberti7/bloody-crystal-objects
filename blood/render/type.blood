@@ -1,0 +1,141 @@
+/// The lettering. Every glyph is a handful of strokes and arcs, so the film ships no fonts:
+/// labels, displays, subtitles and titles are drawn from this table as distance fields.
+namespace pelagic
+
+/// A distance image. Values are in glyph heights; negative inside the letter.
+pub struct Tex { w: u32, h: u32, d: Vec<f32>, aspect: f32 }
+
+/// `kind` 0 is a line from (a, b) to (c, d); 1 is an arc at (a, b) with radius `c`,
+/// from `d` to `e` in quarter turns.
+@derive(Copy)
+priv struct Stroke { kind: u32, a: f32, b: f32, c: f32, d: f32, e: f32 }
+
+priv fn ln(mut v: Vec<Stroke>, a: f32, b: f32, c: f32, d: f32) { v.push(Stroke { kind: 0, a, b, c, d, e: 0.0 }) }
+priv fn arc(mut v: Vec<Stroke>, x: f32, y: f32, r: f32, q0: f32, q1: f32) { v.push(Stroke { kind: 1, a: x, b: y, c: r, d: q0, e: q1 }) }
+
+/// Strokes of `c` with its lower left at the origin and a cap height of one; returns the width.
+priv fn glyph(c: u32, mut v: Vec<Stroke>) -> f32 {
+    match c {
+        'A' => { ln(mut v, 0.0, 0.0, 0.36, 1.0); ln(mut v, 0.36, 1.0, 0.72, 0.0); ln(mut v, 0.13, 0.34, 0.59, 0.34); 0.72 },
+        'B' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.28, 1.0); ln(mut v, 0.0, 0.52, 0.30, 0.52); ln(mut v, 0.0, 0.0, 0.30, 0.0); arc(mut v, 0.28, 0.76, 0.24, -1.0, 1.0); arc(mut v, 0.30, 0.26, 0.26, -1.0, 1.0); 0.56 },
+        'C' => { arc(mut v, 0.30, 0.70, 0.30, 0.25, 2.0); arc(mut v, 0.30, 0.30, 0.30, 2.0, 3.75); ln(mut v, 0.0, 0.30, 0.0, 0.70); 0.56 },
+        'D' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.24, 1.0); ln(mut v, 0.0, 0.0, 0.24, 0.0); arc(mut v, 0.24, 0.64, 0.36, 0.0, 1.0); arc(mut v, 0.24, 0.36, 0.36, -1.0, 0.0); ln(mut v, 0.60, 0.36, 0.60, 0.64); 0.60 },
+        'E' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.50, 1.0); ln(mut v, 0.0, 0.52, 0.42, 0.52); ln(mut v, 0.0, 0.0, 0.50, 0.0); 0.50 },
+        'F' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.50, 1.0); ln(mut v, 0.0, 0.50, 0.42, 0.50); 0.48 },
+        'G' => { arc(mut v, 0.30, 0.70, 0.30, 0.25, 2.0); arc(mut v, 0.30, 0.30, 0.30, 2.0, 4.0); ln(mut v, 0.0, 0.30, 0.0, 0.70); ln(mut v, 0.60, 0.30, 0.60, 0.46); ln(mut v, 0.34, 0.46, 0.60, 0.46); 0.60 },
+        'H' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.60, 0.0, 0.60, 1.0); ln(mut v, 0.0, 0.52, 0.60, 0.52); 0.60 },
+        'I' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); 0.0 },
+        'K' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 0.40, 0.54, 1.0); ln(mut v, 0.18, 0.58, 0.58, 0.0); 0.58 },
+        'L' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 0.0, 0.48, 0.0); 0.48 },
+        'M' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.36, 0.30); ln(mut v, 0.36, 0.30, 0.72, 1.0); ln(mut v, 0.72, 1.0, 0.72, 0.0); 0.72 },
+        'N' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.60, 0.0); ln(mut v, 0.60, 0.0, 0.60, 1.0); 0.60 },
+        'O' | '0' => { arc(mut v, 0.30, 0.70, 0.30, 0.0, 2.0); arc(mut v, 0.30, 0.30, 0.30, 2.0, 4.0); ln(mut v, 0.0, 0.30, 0.0, 0.70); ln(mut v, 0.60, 0.30, 0.60, 0.70); 0.60 },
+        'P' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.28, 1.0); ln(mut v, 0.0, 0.46, 0.28, 0.46); arc(mut v, 0.28, 0.73, 0.27, -1.0, 1.0); 0.55 },
+        'R' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); ln(mut v, 0.0, 1.0, 0.28, 1.0); ln(mut v, 0.0, 0.46, 0.28, 0.46); arc(mut v, 0.28, 0.73, 0.27, -1.0, 1.0); ln(mut v, 0.28, 0.46, 0.56, 0.0); 0.56 },
+        'S' => { arc(mut v, 0.28, 0.75, 0.25, 0.2, 3.0); arc(mut v, 0.28, 0.25, 0.25, -1.8, 1.0); 0.54 },
+        'T' => { ln(mut v, 0.0, 1.0, 0.60, 1.0); ln(mut v, 0.30, 0.0, 0.30, 1.0); 0.60 },
+        'U' => { arc(mut v, 0.30, 0.30, 0.30, 2.0, 4.0); ln(mut v, 0.0, 0.30, 0.0, 1.0); ln(mut v, 0.60, 0.30, 0.60, 1.0); 0.60 },
+        'V' => { ln(mut v, 0.0, 1.0, 0.34, 0.0); ln(mut v, 0.34, 0.0, 0.68, 1.0); 0.68 },
+        'W' => { ln(mut v, 0.0, 1.0, 0.22, 0.0); ln(mut v, 0.22, 0.0, 0.44, 0.8); ln(mut v, 0.44, 0.8, 0.66, 0.0); ln(mut v, 0.66, 0.0, 0.88, 1.0); 0.88 },
+        'X' => { ln(mut v, 0.0, 0.0, 0.60, 1.0); ln(mut v, 0.0, 1.0, 0.60, 0.0); 0.60 },
+        'Y' => { ln(mut v, 0.0, 1.0, 0.32, 0.46); ln(mut v, 0.64, 1.0, 0.32, 0.46); ln(mut v, 0.32, 0.0, 0.32, 0.46); 0.64 },
+        '1' => { ln(mut v, 0.26, 0.0, 0.26, 1.0); ln(mut v, 0.26, 1.0, 0.02, 0.78); 0.30 },
+        '2' => { arc(mut v, 0.28, 0.73, 0.27, -0.45, 2.0); ln(mut v, 0.483, 0.552, 0.0, 0.0); ln(mut v, 0.0, 0.0, 0.56, 0.0); 0.56 },
+        '3' => { arc(mut v, 0.27, 0.76, 0.24, -1.0, 1.7); arc(mut v, 0.27, 0.26, 0.26, -1.8, 1.0); 0.54 },
+        '4' => { ln(mut v, 0.42, 0.0, 0.42, 1.0); ln(mut v, 0.42, 1.0, 0.0, 0.28); ln(mut v, 0.0, 0.28, 0.58, 0.28); 0.58 },
+        '5' => { ln(mut v, 0.06, 1.0, 0.50, 1.0); ln(mut v, 0.06, 1.0, 0.04, 0.54); arc(mut v, 0.26, 0.31, 0.30, -1.75, 1.45); 0.56 },
+        '6' => { arc(mut v, 0.29, 0.29, 0.28, 0.0, 4.0); ln(mut v, 0.05, 0.42, 0.40, 1.0); 0.57 },
+        '7' => { ln(mut v, 0.0, 1.0, 0.56, 1.0); ln(mut v, 0.56, 1.0, 0.18, 0.0); 0.56 },
+        '8' => { arc(mut v, 0.28, 0.76, 0.23, 0.0, 4.0); arc(mut v, 0.28, 0.26, 0.27, 0.0, 4.0); 0.56 },
+        '9' => { arc(mut v, 0.28, 0.71, 0.28, 0.0, 4.0); ln(mut v, 0.52, 0.58, 0.17, 0.0); 0.57 },
+        '-' => { ln(mut v, 0.04, 0.48, 0.38, 0.48); 0.42 },
+        '.' => { ln(mut v, 0.02, 0.01, 0.03, 0.01); 0.05 },
+        ',' => { ln(mut v, 0.04, 0.02, 0.0, -0.12); 0.05 },
+        ':' => { ln(mut v, 0.02, 0.12, 0.03, 0.12); ln(mut v, 0.02, 0.55, 0.03, 0.55); 0.05 },
+        '!' => { ln(mut v, 0.02, 0.0, 0.03, 0.0); ln(mut v, 0.025, 0.28, 0.025, 1.0); 0.05 },
+        'a' => { arc(mut v, 0.24, 0.24, 0.24, 0.0, 4.0); ln(mut v, 0.48, 0.0, 0.48, 0.48); 0.48 },
+        'b' => { arc(mut v, 0.24, 0.24, 0.24, 0.0, 4.0); ln(mut v, 0.0, 0.0, 0.0, 1.0); 0.48 },
+        'c' => { arc(mut v, 0.24, 0.24, 0.24, 0.5, 3.5); 0.42 },
+        'd' => { arc(mut v, 0.24, 0.24, 0.24, 0.0, 4.0); ln(mut v, 0.48, 0.0, 0.48, 1.0); 0.48 },
+        'e' => { arc(mut v, 0.24, 0.24, 0.24, 0.0, 3.5); ln(mut v, 0.0, 0.24, 0.48, 0.24); 0.48 },
+        'f' => { arc(mut v, 0.30, 0.82, 0.18, 1.0, 2.0); ln(mut v, 0.12, 0.0, 0.12, 0.82); ln(mut v, 0.0, 0.48, 0.28, 0.48); 0.30 },
+        'i' => { ln(mut v, 0.0, 0.0, 0.0, 0.48); ln(mut v, 0.0, 0.70, 0.0, 0.71); 0.0 },
+        'l' => { ln(mut v, 0.0, 0.0, 0.0, 1.0); 0.0 },
+        'n' => { ln(mut v, 0.0, 0.0, 0.0, 0.48); arc(mut v, 0.21, 0.27, 0.21, 0.0, 2.0); ln(mut v, 0.42, 0.0, 0.42, 0.27); 0.42 },
+        'o' => { arc(mut v, 0.24, 0.24, 0.24, 0.0, 4.0); 0.48 },
+        'r' => { ln(mut v, 0.0, 0.0, 0.0, 0.48); arc(mut v, 0.20, 0.26, 0.20, 0.8, 2.0); 0.26 },
+        's' => { arc(mut v, 0.18, 0.36, 0.12, 0.3, 3.0); arc(mut v, 0.18, 0.12, 0.12, -1.7, 1.0); 0.32 },
+        't' => { ln(mut v, 0.12, 0.10, 0.12, 0.78); arc(mut v, 0.22, 0.10, 0.10, 2.0, 3.2); ln(mut v, 0.0, 0.48, 0.28, 0.48); 0.28 },
+        'u' => { ln(mut v, 0.0, 0.21, 0.0, 0.48); arc(mut v, 0.21, 0.21, 0.21, 2.0, 4.0); ln(mut v, 0.42, 0.0, 0.42, 0.48); 0.42 },
+        'v' => { ln(mut v, 0.0, 0.48, 0.20, 0.0); ln(mut v, 0.20, 0.0, 0.40, 0.48); 0.40 },
+        'y' => { ln(mut v, 0.0, 0.48, 0.21, 0.0); ln(mut v, 0.42, 0.48, 0.12, -0.24); 0.42 },
+        _ => 0.26,
+    }
+}
+priv fn stroke_dist(s: Stroke, x: f32, y: f32) -> f32 {
+    if s.kind == 0 {
+        let dx = s.c - s.a
+        let dy = s.d - s.b
+        let t = sat(((x - s.a) * dx + (y - s.b) * dy) / (dx * dx + dy * dy + 1.0e-12))
+        let ex = x - s.a - dx * t
+        let ey = y - s.b - dy * t
+        return (ex * ex + ey * ey).sqrt()
+    }
+    let px = x - s.a
+    let py = y - s.b
+    let q = std.f32.atan2(py, px) / (PI * 0.5)
+    let mid = (s.d + s.e) * 0.5
+    let half = (s.e - s.d) * 0.5
+    let k = (q - mid) * 0.25
+    let off = (k - std.f32.floor(k + 0.5)) * 4.0
+    if fabs(off) <= half { return fabs((px * px + py * py).sqrt() - s.c) }
+    let e = (mid + (if off > 0.0 { half } else { 0.0 - half })) * PI * 0.5
+    let ex = px - s.c * e.cos()
+    let ey = py - s.c * e.sin()
+    (ex * ex + ey * ey).sqrt()
+}
+/// Letter-spaced strokes for a whole line, and its width.
+priv fn lay_out(text: str, track: f32) -> (Vec<Stroke>, f32) {
+    let all: Vec<Stroke> = []
+    let x: f32 = 0.0
+    for c in text.chars() {
+        let g: Vec<Stroke> = []
+        let w = glyph(c, mut g)
+        for s in g {
+            all.push(if s.kind == 0 { Stroke { a: s.a + x, c: s.c + x, ..s } } else { Stroke { a: s.a + x, ..s } })
+        }
+        x += w + track
+    }
+    (all, x - track)
+}
+/// Draws `text` into a distance image `h` pixels tall. The image covers half a cap height of
+/// margin on every side.
+pub fn Tex.text(text: str, h: u32, weight: f32, track: f32) -> Tex {
+    let (all, width) = lay_out(text, track)
+    let px = 2.0 / h.to_f32()
+    let w = std.f32.ceil((width + 1.0) / px).to_u32()
+    let d = Vec.with_capacity<f32>((w * h).to_u64())
+    for j in 0..h {
+        for i in 0..w {
+            let x = (i.to_f32() + 0.5) * px - 0.5
+            let y = 1.5 - (j.to_f32() + 0.5) * px
+            let m: f32 = 9.0
+            for s in all { m = fmin(m, stroke_dist(s, x, y)) }
+            d.push(m - weight)
+        }
+    }
+    Tex { w, h, d: move d, aspect: w.to_f32() / h.to_f32() }
+}
+/// Bilinear lookup with u to the right and v up, both in `[0, 1]`; far outside the image it is 1.
+pub fn Tex.at(t: Tex, u: f32, v: f32) -> f32 {
+    if u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0 { return 1.0 }
+    let x = clamp(u * t.w.to_f32() - 0.5, 0.0, t.w.to_f32() - 1.001)
+    let y = clamp((1.0 - v) * t.h.to_f32() - 0.5, 0.0, t.h.to_f32() - 1.001)
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let w = t.w.to_u64()
+    let k = j * w + i
+    let fx = x - i.to_f32()
+    let fy = y - j.to_f32()
+    mix(mix(t.d[k], t.d[k + 1], fx), mix(t.d[k + w], t.d[k + w + 1], fx), fy)
+}

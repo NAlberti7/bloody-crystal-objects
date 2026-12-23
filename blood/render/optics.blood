@@ -1,0 +1,197 @@
+namespace pelagic
+
+priv fn letters(w: World, local: simd<f32,4>) -> f32 {
+    for j in 0..w.paints.len() {
+        let a = w.paints[j]
+        let x = vx(local)-a.x
+        let z = vz(local)-a.z
+        if fabs(x)<a.half && fabs(z)<a.h {
+            let d = w.tex[j].at(0.5+0.5*x/a.half,0.5-0.5*z/a.h)
+            return smooth(0.048,-0.036,d)
+        }
+    }
+    0.0
+}
+
+priv fn phosphor(local: simd<f32,4>, s: f32) -> simd<f32,4> {
+    let x = (vx(local)+2.633)/0.842
+    let z = (vz(local)+0.105)/0.505
+    let grid = smooth(0.015,0.002,fmin(grid_dist(x,0.125),grid_dist(z,0.25)))
+    let w = (x*TAU*1.68-3.0*s).sin()*0.191 + (x*TAU*3.04-s).cos()*0.041
+    let v = (x*TAU*0.98+2.0*s).sin()*0.235
+    let light = 0.144*grid+0.297*gauss(z-w,0.089)+3.26*gauss(z-w,0.026)+1.41*gauss(z-v,0.019)
+    v3(0.089,0.042,0.019)+v3(1.0,0.436,0.044)*sp(light)
+}
+
+@inline(always) priv fn shadow(w: World, s: Stage, p: simd<f32,4>, dir: simd<f32,4>, r: f32) -> bool {
+    let h = Hit { t:r, u:0.0, v:0.0, prim:0, inst:NONE }
+    cast(w,s,p,dir,SHADOW_RAY,mut h)
+}
+
+priv fn surface(w: World, s: Stage, mat: u32, p: simd<f32,4>, local: simd<f32,4>, n: simd<f32,4>, d: simd<f32,4>, mut rng: Rng) -> simd<f32,4> {
+    if mat>=NOTE && s.live { return v3(0.104,0.022,0.003) }
+    if mat>=NOTE { return v3(1.0,0.204,0.017)*sp(0.118+11.4*press(mat-NOTE,s.t)) }
+    if mat==SCOPE { return phosphor(local,s.t) }
+    if mat==FIRE { return v3(4.82,0.983,0.071)*sp(0.82+0.28*(8.0*s.t).cos()) }
+    if mat==LED { return v3(0.57,0.061,0.012) }
+    let ray = reflect(d,n)
+    let top = sat(vy(n))
+    let facing = sat(0.0-dot(d,n))
+    let grazing = sq(sq(1.0-facing))*(1.0-facing)
+    let light = norm(v3(-1.12+0.095*s.t.sin(),1.23,-0.283+0.171*s.t.cos()))
+    let offset = p+n*sp(0.00058)
+    let ao = if shadow(w,s,offset,xf_dir(frame(n),cosine_dir(rng.pair())),0.394) { 0.45f32 } else { 1.0f32 }
+    let disk = disk(rng.pair())
+    let primary = norm(light+v3(disk.x,disk.x,disk.y)*sp(0.056))
+    let lit = dot(n,primary)
+    let direct = if lit>0.0 && !shadow(w,s,offset,primary,7.7) { lit } else { 0.0 }
+    let wv = flux(p,s.t)
+    let left = smooth(-0.994,-3.66,vx(p)-vz(p)*0.44+s.t.sin()*0.61)
+    let key = 0.204+1.075*smooth(3.11,-3.65,vx(p))
+    let caustic = 0.633+1.18*wv
+    let ambient = v3(0.155,0.212,0.194)*sp((0.57+top*0.59)*ao)
+    let sun = v3(1.0,0.913,0.742)*sp(direct*key*caustic)
+    let light_rgb = ambient+sun
+    let gain = ao*(0.68+0.32*key)
+    if mat==OPAL || mat==CERAMIC {
+        let resin = v3(0.671,0.601,0.501)
+        let diffuse = v3(0.077,0.090,0.084)*sp(ao+0.12) + v3(1.0,0.936,0.809)*sp(key*(direct*0.323+0.171)*(0.57+1.29*wv))
+        let glow = v3(0.105,0.093,0.073)*sp(sq(1.0-top)*ao*key)
+        let spec = glints(p,ray,0.069,s.t)*sp(gain*(0.023+0.91*grazing))
+        let side = smooth(0.166,0.279,fabs(vx(local)))
+        let end = smooth(1.76,2.056,vz(local))
+        let caul = gauss(vx(local)-0.095*(vz(p)*4.41+s.t).sin(),0.115)
+        let pin = gauss(vz(local)-1.747+0.079*(s.t+vx(p)*3.5).cos(),0.129)
+        let milk = v3(0.993,0.926,0.732)*sp((caul*pin+side*end*0.28)*0.266*(0.59+key)*ao)
+        let glass = v3(0.085,0.103,0.091)*sp((1.0-top)*key)
+        return (resin*diffuse*sp(0.92)+glow+milk+spec+glass)*sp(if mat==CERAMIC { 0.62 } else { 1.0 })
+    }
+    if mat==FACE {
+        let ink = letters(w,local)
+        let grain = noise(local*v3(6.54,8.0,249.0))*0.057
+        let dye = mix3(v3(0.038,0.065,0.070)*sp(1.0+grain),v3(0.714,0.704,0.64),ink)
+        let anodized = glints(p,ray,0.122,s.t)*sp((0.005+0.030*grazing)*gain*(1.0+grain))
+        return dye*light_rgb + anodized + v3(0.049,0.072,0.092)*sp(ao*left)
+    }
+    let metal = mat==BRASS || mat==SILVER || mat==COPPER || mat==TIN || mat==TITAN
+    let color = match mat {
+        BRASS => v3(0.242,0.128,0.054),
+        SILVER => v3(0.408,0.409,0.356),
+        COPPER => v3(0.191,0.048,0.018),
+        TIN => v3(0.286,0.314,0.305),
+        TITAN => v3(0.041,0.055,0.061),
+        EBONY => v3(0.021,0.026,0.026),
+        BOARD => v3(0.026,0.067,0.057),
+        INK => v3(0.778,0.766,0.704),
+        RUBBER => v3(0.022,0.027,0.029),
+        _ => v3(0.018,0.024,0.026)
+    }
+    let rough: f32 = match mat { SILVER => 0.012, EBONY => 0.017, DIAL => 0.022, TITAN => 0.048, BOARD => 0.112, RUBBER => 0.218, INK => 0.293, _ => 0.029 }
+    let spec = glints(p,ray,rough,s.t)
+    if mat==EBONY || mat==DIAL {
+        spec = spec+v3(0.149,0.216,0.186)*sp(0.76+0.64*left)
+    }
+    let sheen = if metal { color*sp(1.11) } else { g3(if mat==RUBBER || mat==BOARD || mat==INK { 0.013 } else { 0.049 }) }
+    if mat==DIAL || mat==EBONY {
+        let line = gauss(vx(ray)+0.69,0.047)*gauss(vz(ray)+0.452,0.475)
+        spec = spec+v3(3.142,3.040,2.795)*sp(line)
+    }
+    let groove = if mat==DIAL { 0.824+0.176*(vx(n)*85.0+vz(n)*113.0).cos() } else { 1.0 }
+    let highlights = spec*mix3(sheen,g3(0.956),grazing)*sp(gain*groove)
+    let bounce = v3(0.055,0.016,0.004)*sp(smooth(2.67,3.46,vx(p))*sat(1.0-top)*ao)
+    color*light_rgb+highlights+bounce+v3(0.016,0.026,0.023)*sp(left*ao)
+}
+
+/// One glossy bounce from the casing into the keyboard. The mirror mask
+/// omits the outer dome so the secondary path cannot split recursively.
+priv fn mirror(w: World, s: Stage, p: simd<f32,4>, d: simd<f32,4>, env: simd<f32,4>, mut rng: Rng) -> simd<f32,4> {
+    let h = Hit { t:5.0, u:0.0, v:0.0, prim:0, inst:NONE }
+    if !cast(w,s,p,d,MIRROR_RAY,mut h) { return env }
+    let a = s.insts[h.inst.to_u64()]
+    let m = w.meshes[a.mesh.to_u64()]
+    let t = m.tris[h.prim.to_u64()]
+    if t.mat==CRYSTAL || t.mat==QUARTZ || t.mat==AMBER { return env }
+    let nn = m.nrm[t.a.to_u64()]*sp(1.0-h.u-h.v)+m.nrm[t.b.to_u64()]*sp(h.u)+m.nrm[t.c.to_u64()]*sp(h.v)
+    let n = norm(v3(dot(a.inv.x,nn),dot(a.inv.y,nn),dot(a.inv.z,nn)))
+    if dot(n,d)>0.0 { n = sp(0.0)-n }
+    let pos = p+d*sp(h.t)
+    surface(w,s,t.mat,pos,xf_pt(a.inv,pos),n,d,mut rng)
+}
+
+/// Trace both interfaces of the shell, including internal reflection at the
+/// critical angle. Reflected shafts are evaluated analytically in glints().
+pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng: Rng) -> simd<f32,4> {
+    let d = dir
+    let o = origin
+    let light = sp(0.0)
+    let weight = g3(1.0)
+    for step in 0u32..14 {
+        let h = Hit { t:FAR,u:0.0,v:0.0,prim:0,inst:NONE }
+        if !cast(w,s,o,d,CAMERA_RAY,mut h) {
+            if vy(d) < -0.113 {
+                let q = o + d*sp((-2.873-vy(o))/vy(d))
+                return light+weight*water(q,s.t)
+            }
+            let spot = gauss(vx(o)+1.93,1.341)*smooth(1.87,2.414,vz(o))
+            return light+weight*(glints(o,d,0.006,s.t)*sp(0.67-0.59*spot)+v3(0.018,0.026,0.024))
+        }
+        let i = s.insts[h.inst.to_u64()]
+        let m = w.meshes[i.mesh.to_u64()]
+        let t = m.tris[h.prim.to_u64()]
+        let normal = m.nrm[t.a.to_u64()]*sp(1.0-h.u-h.v)+m.nrm[t.b.to_u64()]*sp(h.u)+m.nrm[t.c.to_u64()]*sp(h.v)
+        let nn = norm(v3(dot(i.inv.x,normal),dot(i.inv.y,normal),dot(i.inv.z,normal)))
+        let p = o+d*sp(h.t)
+        let local = xf_pt(i.inv,p)
+        let back = dot(nn,d)>0.0
+        let n = if back { sp(0.0)-nn } else { nn }
+        let mat = t.mat
+        if mat!=CRYSTAL && mat!=QUARTZ && mat!=AMBER && mat!=PLATE && mat!=AIR {
+            let body = surface(w,s,mat,p,local,n,d,mut rng)
+            let distance = sat((len(p-origin)-21.342)*0.107)
+            let haze = v3(0.031,0.051,0.055)*sp(sq(distance)*0.443)
+            return light + weight*(body+haze)
+        }
+        // Small imperfections in the cast glass are fixed to the object.
+        let a = noise(local*sp(5.51))*0.026
+        let b = noise(local*sp(2.74)+v3(5.0,-2.0,9.0))*0.034
+        if mat!=AIR { n = norm(n+v3(a,b,0.61*(b-a))) }
+        let cos_i = sat(0.0-dot(n,d))
+        let refl = reflect(d,n)
+        let index: f32 = if mat==AIR { 0.754 } else if mat==QUARTZ { 1.42 } else if mat==AMBER { 1.48 } else { 1.365 }
+        let eta = if back { index } else { 1.0/index }
+        let disc = 1.0-eta*eta*(1.0-cos_i*cos_i)
+        let amber = mat==AMBER
+        let tint = if amber { v3(0.966,0.545,0.198) } else { v3(0.975,0.986,0.983) }
+        if disc < 0.0 {
+            if mat!=AIR { light = light+weight*glints(p,refl,0.018,s.t)*sp(0.008) }
+            d = refl
+            if mat==AIR { light = light + weight*glints(p,refl,0.012,s.t)*sp(0.061) }
+            weight = weight*tint
+            o = p+n*sp(0.00027)
+        } else {
+            let cos_t = disc.sqrt()
+            let f = 0.5*(sq((eta*cos_i-cos_t)/(eta*cos_i+cos_t))+sq((eta*cos_t-cos_i)/(eta*cos_t+cos_i)))
+            let shine = glints(p,refl,0.007,s.t)
+            if !back && step<4 && mat!=AIR {
+                shine = mirror(w,s,p+n*sp(0.0005),refl,shine,mut rng)
+            }
+            if mat==AIR { shine = shine*sp(0.097) }
+            if mat==CRYSTAL || mat==QUARTZ {
+                let star = gauss(vx(local)+3.44-0.18*s.t.sin(),0.437)
+                let stripe = gauss(vz(local)+1.528*s.t.sin(),0.717)
+                let beam = gauss(vx(local)+1.22+1.46*s.t.cos(),0.35)*gauss(vz(local)+2.41,0.56)
+                let nose_flash = gauss(vx(local)-3.39,0.29)*gauss(vz(local)-2.317,0.331)
+                shine = shine*sp(0.87+star*(1.62+stripe*3.9)+beam*3.4+nose_flash*6.58)
+            }
+            let under = if mat==PLATE { 0.0f32 } else { 1.0f32 }
+            let nose = smooth(1.738,2.53,vz(p))*gauss(vx(p)+1.88,1.43)
+            let gain = (if back { 0.62 } else { 1.29 })*(0.062+0.938*under)*(1.0-0.482*smooth(2.45,3.57,vx(local)))*(1.0-0.74*nose)
+            light = light + weight*shine*sp(f*gain)
+            weight = weight*tint*sp(1.0-f)
+            d = norm(d*sp(eta)+n*sp(eta*cos_i-cos_t))
+            o = p-n*sp(0.00027)
+        }
+        if hmax(weight)<0.008 { break }
+    }
+    light+weight*v3(0.034,0.052,0.048)
+}

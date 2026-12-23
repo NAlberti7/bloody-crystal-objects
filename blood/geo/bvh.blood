@@ -1,0 +1,408 @@
+/// A four-wide bounding volume hierarchy, built with binned SAH and walked with SIMD.
+/// Bottom level trees hold triangles or strand segments; a top level tree holds instances.
+namespace pelagic
+
+const LEAF: u32 = 0x80000000
+const NONE: u32 = 0xffffffff
+const BINS: u64 = 12
+/// Where empty child boxes live: a point no ray reaches before its own end.
+const NOWHERE: f32 = 1.0e34
+
+/// Four child boxes in structure-of-arrays form.
+@derive(Copy)
+pub struct Node4 { lox: simd<f32, 4>, hix: simd<f32, 4>, loy: simd<f32, 4>, hiy: simd<f32, 4>, loz: simd<f32, 4>, hiz: simd<f32, 4>, kids: [u32; 4] }
+/// Four triangles: a corner and two edges each. An unused slot is degenerate.
+@derive(Copy)
+pub struct TPack { ax: simd<f32, 4>, ay: simd<f32, 4>, az: simd<f32, 4>, ux: simd<f32, 4>, uy: simd<f32, 4>, uz: simd<f32, 4>, vx: simd<f32, 4>, vy: simd<f32, 4>, vz: simd<f32, 4>, id: [u32; 4] }
+/// Four strand segments: start, direction, radius and radius change.
+@derive(Copy)
+pub struct SPack { ax: simd<f32, 4>, ay: simd<f32, 4>, az: simd<f32, 4>, dx: simd<f32, 4>, dy: simd<f32, 4>, dz: simd<f32, 4>, r: simd<f32, 4>, dr: simd<f32, 4>, id: [u32; 4] }
+@derive(Copy)
+pub struct Box3 { lo: simd<f32, 4>, hi: simd<f32, 4> }
+
+pub fn Box3.none() -> Box3 { Box3 { lo: sp(FAR), hi: sp(-FAR) } }
+@inline(always) pub fn Box3.join(a: Box3, b: Box3) -> Box3 { Box3 { lo: vmin(a.lo, b.lo), hi: vmax(a.hi, b.hi) } }
+@inline(always) pub fn Box3.area(a: Box3) -> f32 {
+    let e = a.hi - a.lo
+    let x = vx(e)
+    let y = vy(e)
+    let z = vz(e)
+    if x < 0.0 { 0.0 } else { x * y + y * z + z * x }
+}
+
+/// Tree shape shared by both levels: `packs[i]` lists the up to four items of leaf `i`.
+pub struct Tree { nodes: Vec<Node4>, packs: Vec<[u32; 4]>, bound: Box3 }
+
+@derive(Copy)
+priv struct Range { from: u32, n: u32, b: Box3 }
+
+priv fn range_box(boxes: Vec<Box3>, order: Vec<u32>, from: u32, n: u32) -> Box3 {
+    let b = Box3.none()
+    for i in from..from + n { b = b.join(boxes[order[i.to_u64()].to_u64()]) }
+    b
+}
+@inline(always) priv fn axis(v: simd<f32, 4>, a: u32) -> f32 { if a == 0 { vx(v) } else if a == 1 { vy(v) } else { vz(v) } }
+
+/// Partitions `order[r]` in two with the best of the binned SAH candidates.
+priv fn split(boxes: Vec<Box3>, mut order: Vec<u32>, r: Range) -> (Range, Range) {
+    let cb = Box3.none()
+    for i in r.from..r.from + r.n {
+        let b = boxes[order[i.to_u64()].to_u64()]
+        let c = (b.lo + b.hi) * sp(0.5)
+        cb = Box3 { lo: vmin(cb.lo, c), hi: vmax(cb.hi, c) }
+    }
+    let ext = cb.hi - cb.lo
+    let best: f32 = FAR
+    let best_axis: u32 = 3
+    let best_cut: u64 = 0
+    for a in 0u32..3 {
+        let e = axis(ext, a)
+        if e < 1.0e-9 { continue }
+        let lo = axis(cb.lo, a)
+        let k = BINS.to_f32() * 0.9999 / e
+        let bb: [Box3; 12] = [Box3.none(); 12]
+        let bn: [u32; 12] = [0u32; 12]
+        for i in r.from..r.from + r.n {
+            let b = boxes[order[i.to_u64()].to_u64()]
+            let q = umin(((axis(b.lo + b.hi, a) * 0.5 - lo) * k).to_u64(), BINS - 1)
+            bb[q] = bb[q].join(b)
+            bn[q] += 1
+        }
+        let right: [f32; 12] = [0.0f32; 12]
+        let acc = Box3.none()
+        let cnt: u32 = 0
+        for j in 1u64..BINS {
+            let q = BINS - j
+            acc = acc.join(bb[q])
+            cnt += bn[q]
+            right[q] = acc.area() * cnt.to_f32()
+        }
+        acc = Box3.none()
+        cnt = 0
+        for q in 1u64..BINS {
+            acc = acc.join(bb[q - 1])
+            cnt += bn[q - 1]
+            if cnt == 0 || cnt == r.n { continue }
+            let cost = acc.area() * cnt.to_f32() + right[q]
+            if cost < best {
+                best = cost
+                best_axis = a
+                best_cut = q
+            }
+        }
+    }
+    let mid = r.from + r.n / 2
+    if best_axis < 3 {
+        let lo = axis(cb.lo, best_axis)
+        let k = BINS.to_f32() * 0.9999 / axis(ext, best_axis)
+        let i = r.from
+        let j = r.from + r.n
+        while i < j {
+            let id = order[i.to_u64()]
+            let b = boxes[id.to_u64()]
+            let q = umin(((axis(b.lo + b.hi, best_axis) * 0.5 - lo) * k).to_u64(), BINS - 1)
+            if q < best_cut { i += 1 } else {
+                j -= 1
+                order[i.to_u64()] = order[j.to_u64()]
+                order[j.to_u64()] = id
+            }
+        }
+        mid = i
+        // a split that moves nothing would never end
+        if mid == r.from || mid == r.from + r.n { mid = r.from + r.n / 2 }
+    }
+    let nl = mid - r.from
+    (Range { from: r.from, n: nl, b: range_box(boxes, order, r.from, nl) }, Range { from: mid, n: r.n - nl, b: range_box(boxes, order, mid, r.n - nl) })
+}
+
+pub fn Tree.build(boxes: Vec<Box3>) -> Tree {
+    let n = boxes.len().to_u32()
+    let order = Vec.with_capacity<u32>(boxes.len())
+    for i in 0..n { order.push(i) }
+    let t = Tree { nodes: [], packs: [], bound: range_box(boxes, order, 0, n) }
+    if n == 0 { return t }
+    let empty = Node4 { lox: sp(FAR), hix: sp(-FAR), loy: sp(FAR), hiy: sp(-FAR), loz: sp(FAR), hiz: sp(-FAR), kids: [NONE; 4] }
+    let work: Vec<(u32, Range)> = []
+    t.nodes.push(empty)
+    work.push((0, Range { from: 0, n, b: t.bound }))
+    while (try work.pop()).ok() is .Some(job) {
+        let (at, whole) = job
+        // a well-formed tree has fewer nodes than items; anything else is a runaway build
+        assert t.nodes.len() <= boxes.len() + 1
+        let kid: [Range; 4] = [whole; 4]
+        let kn: u64 = 1
+        while kn < 4 {
+            let pick: u64 = 9
+            let big: f32 = -1.0
+            for i in 0..kn {
+                let s = kid[i].b.area()
+                if kid[i].n > 4 && (pick == 9 || s > big) {
+                    big = s
+                    pick = i
+                }
+            }
+            if pick == 9 { break }
+            let (l, r) = split(boxes, mut order, kid[pick])
+            kid[pick] = l
+            kid[kn] = r
+            kn += 1
+        }
+        let lo: [simd<f32, 4>; 4] = [sp(NOWHERE); 4]
+        let hi: [simd<f32, 4>; 4] = [sp(NOWHERE); 4]
+        let kids: [u32; 4] = [NONE; 4]
+        for i in 0..kn {
+            let r = kid[i]
+            lo[i] = r.b.lo
+            hi[i] = r.b.hi
+            if r.n <= 4 {
+                let p: [u32; 4] = [NONE; 4]
+                for j in 0..r.n { p[j.to_u64()] = order[(r.from + j).to_u64()] }
+                kids[i] = LEAF | t.packs.len().to_u32()
+                t.packs.push(p)
+            } else {
+                kids[i] = t.nodes.len().to_u32()
+                t.nodes.push(empty)
+                work.push((kids[i], r))
+            }
+        }
+        t.nodes[at.to_u64()] = node_of(lo, hi, kids)
+    }
+    t
+}
+priv fn node_of(lo: [simd<f32, 4>; 4], hi: [simd<f32, 4>; 4], kids: [u32; 4]) -> Node4 {
+    Node4 {
+        lox: v4(vx(lo[0]), vx(lo[1]), vx(lo[2]), vx(lo[3])), hix: v4(vx(hi[0]), vx(hi[1]), vx(hi[2]), vx(hi[3])),
+        loy: v4(vy(lo[0]), vy(lo[1]), vy(lo[2]), vy(lo[3])), hiy: v4(vy(hi[0]), vy(hi[1]), vy(hi[2]), vy(hi[3])),
+        loz: v4(vz(lo[0]), vz(lo[1]), vz(lo[2]), vz(lo[3])), hiz: v4(vz(hi[0]), vz(hi[1]), vz(hi[2]), vz(hi[3])),
+        kids,
+    }
+}
+
+/// A mesh ready for rays.
+pub struct Blas { tree: Tree, tri: Vec<TPack>, seg: Vec<SPack> }
+
+priv fn seg_box(s: Seg) -> Box3 {
+    let ra = g3(vw(s.a))
+    let rb = g3(vw(s.b))
+    let k = v4(1.0, 1.0, 1.0, 0.0)
+    Box3 { lo: vmin(s.a * k - ra, s.b * k - rb), hi: vmax(s.a * k + ra, s.b * k + rb) }
+}
+priv fn tri_box(m: Mesh, t: Tri) -> Box3 {
+    let a = m.pos[t.a.to_u64()]
+    let b = m.pos[t.b.to_u64()]
+    let c = m.pos[t.c.to_u64()]
+    Box3 { lo: vmin(a, vmin(b, c)), hi: vmax(a, vmax(b, c)) }
+}
+/// A mesh is all triangles or all strands.
+pub fn Blas.build(m: Mesh) -> Blas {
+    let boxes: Vec<Box3> = []
+    if m.segs.len() > 0 { for s in m.segs { boxes.push(seg_box(s)) } } else { for t in m.tris { boxes.push(tri_box(m, t)) } }
+    let b = Blas { tree: Tree.build(boxes), tri: [], seg: [] }
+    b.fill(m)
+    b
+}
+/// Rewrites the leaves after vertices moved.
+priv fn Blas.fill(mut b: Blas, m: Mesh) {
+    b.tri.clear()
+    b.seg.clear()
+    for p in b.tree.packs {
+        if m.segs.len() > 0 {
+            let a: [simd<f32, 4>; 4] = [sp(FAR); 4]
+            let d: [simd<f32, 4>; 4] = [sp(0.0); 4]
+            for i in 0u64..4 {
+                if p[i] != NONE {
+                    let s = m.segs[p[i].to_u64()]
+                    a[i] = s.a
+                    d[i] = s.b - s.a
+                }
+            }
+            b.seg.push(SPack {
+                ax: v4(vx(a[0]), vx(a[1]), vx(a[2]), vx(a[3])), ay: v4(vy(a[0]), vy(a[1]), vy(a[2]), vy(a[3])), az: v4(vz(a[0]), vz(a[1]), vz(a[2]), vz(a[3])),
+                dx: v4(vx(d[0]), vx(d[1]), vx(d[2]), vx(d[3])), dy: v4(vy(d[0]), vy(d[1]), vy(d[2]), vy(d[3])), dz: v4(vz(d[0]), vz(d[1]), vz(d[2]), vz(d[3])),
+                r: v4(vw(a[0]), vw(a[1]), vw(a[2]), vw(a[3])), dr: v4(vw(d[0]), vw(d[1]), vw(d[2]), vw(d[3])), id: p,
+            })
+        } else {
+            let a: [simd<f32, 4>; 4] = [sp(0.0); 4]
+            let u: [simd<f32, 4>; 4] = [sp(0.0); 4]
+            let v: [simd<f32, 4>; 4] = [sp(0.0); 4]
+            for i in 0u64..4 {
+                if p[i] != NONE {
+                    let t = m.tris[p[i].to_u64()]
+                    a[i] = m.pos[t.a.to_u64()]
+                    u[i] = m.pos[t.b.to_u64()] - a[i]
+                    v[i] = m.pos[t.c.to_u64()] - a[i]
+                }
+            }
+            b.tri.push(TPack {
+                ax: v4(vx(a[0]), vx(a[1]), vx(a[2]), vx(a[3])), ay: v4(vy(a[0]), vy(a[1]), vy(a[2]), vy(a[3])), az: v4(vz(a[0]), vz(a[1]), vz(a[2]), vz(a[3])),
+                ux: v4(vx(u[0]), vx(u[1]), vx(u[2]), vx(u[3])), uy: v4(vy(u[0]), vy(u[1]), vy(u[2]), vy(u[3])), uz: v4(vz(u[0]), vz(u[1]), vz(u[2]), vz(u[3])),
+                vx: v4(vx(v[0]), vx(v[1]), vx(v[2]), vx(v[3])), vy: v4(vy(v[0]), vy(v[1]), vy(v[2]), vy(v[3])), vz: v4(vz(v[0]), vz(v[1]), vz(v[2]), vz(v[3])), id: p,
+            })
+        }
+    }
+}
+/// Moves the boxes to follow deformed vertices, keeping the tree's shape.
+pub fn Blas.refit(mut b: Blas, m: Mesh) {
+    b.fill(m)
+    let nb: Vec<Box3> = Vec.with_capacity<Box3>(b.tree.nodes.len())
+    for _ in 0..b.tree.nodes.len() { nb.push(Box3.none()) }
+    for q in 0..b.tree.nodes.len() {
+        let at = b.tree.nodes.len() - 1 - q
+        let kids = b.tree.nodes[at].kids
+        let lo: [simd<f32, 4>; 4] = [sp(NOWHERE); 4]
+        let hi: [simd<f32, 4>; 4] = [sp(NOWHERE); 4]
+        let all = Box3.none()
+        for i in 0u64..4 {
+            let k = kids[i]
+            if k == NONE { continue }
+            let c = Box3.none()
+            if k & LEAF != 0 {
+                let p = b.tree.packs[(k & 0x7fffffff).to_u64()]
+                for j in 0u64..4 {
+                    if p[j] != NONE { c = c.join(if m.segs.len() > 0 { seg_box(m.segs[p[j].to_u64()]) } else { tri_box(m, m.tris[p[j].to_u64()]) }) }
+                }
+            } else { c = nb[k.to_u64()] }
+            lo[i] = c.lo
+            hi[i] = c.hi
+            all = all.join(c)
+        }
+        nb[at] = all
+        b.tree.nodes[at] = node_of(lo, hi, kids)
+    }
+    if nb.len() > 0 { b.tree.bound = nb[0] }
+}
+
+@derive(Copy)
+pub struct Hit { t: f32, u: f32, v: f32, prim: u32, inst: u32 }
+
+/// A ray splatted across lanes.
+@derive(Copy)
+priv struct WideRay { ox: simd<f32, 4>, oy: simd<f32, 4>, oz: simd<f32, 4>, dx: simd<f32, 4>, dy: simd<f32, 4>, dz: simd<f32, 4>, ix: simd<f32, 4>, iy: simd<f32, 4>, iz: simd<f32, 4> }
+@inline(always) priv fn safe_inv(x: f32) -> f32 { if fabs(x) < 1.0e-18 { if x < 0.0 { -1.0e18 } else { 1.0e18 } } else { 1.0 / x } }
+@inline(always) priv fn widen(o: simd<f32, 4>, d: simd<f32, 4>) -> WideRay {
+    WideRay {
+        ox: sp(vx(o)), oy: sp(vy(o)), oz: sp(vz(o)), dx: sp(vx(d)), dy: sp(vy(d)), dz: sp(vz(d)),
+        ix: sp(safe_inv(vx(d))), iy: sp(safe_inv(vy(d))), iz: sp(safe_inv(vz(d))),
+    }
+}
+
+/// Tests four boxes and pushes the hit ones, nearest last.
+@inline(always) priv fn visit(n: Node4, r: WideRay, tmax: f32, mut st: [u32; 96], mut sd: [f32; 96], top0: u64) -> u64 {
+    let ax = (n.lox - r.ox) * r.ix
+    let bx = (n.hix - r.ox) * r.ix
+    let ay = (n.loy - r.oy) * r.iy
+    let by = (n.hiy - r.oy) * r.iy
+    let az = (n.loz - r.oz) * r.iz
+    let bz = (n.hiz - r.oz) * r.iz
+    let near = vmax(vmax(vmin(ax, bx), vmin(ay, by)), vmax(vmin(az, bz), sp(0.0)))
+    let far = vmin(vmin(vmax(ax, bx), vmax(ay, by)), vmin(vmax(az, bz), sp(tmax)))
+    let m = std.simd.boolx4.bitmask(near <= far * sp(1.0000004))
+    let top = top0
+    if m == 0 { return top }
+    let ta = std.simd.f32x4.to_array(near)
+    while m != 0 {
+        let i = std.u32.trailing_zeros(m).to_u64()
+        m = m & (m - 1)
+        let d = ta[i]
+        // insertion keeps this node's children sorted far to near
+        let j = top
+        while j > top0 && sd[j - 1] < d {
+            sd[j] = sd[j - 1]
+            st[j] = st[j - 1]
+            j -= 1
+        }
+        sd[j] = d
+        st[j] = n.kids[i]
+        top += 1
+    }
+    top
+}
+
+@inline(always) priv fn hit_tris(p: TPack, r: WideRay, mut h: Hit, inst: u32) -> bool {
+    let px = r.dy * p.vz - r.dz * p.vy
+    let py = r.dz * p.vx - r.dx * p.vz
+    let pz = r.dx * p.vy - r.dy * p.vx
+    let det = p.ux * px + p.uy * py + p.uz * pz
+    let inv = sp(1.0) / det
+    let sx = r.ox - p.ax
+    let sy = r.oy - p.ay
+    let sz = r.oz - p.az
+    let u = (sx * px + sy * py + sz * pz) * inv
+    let qx = sy * p.uz - sz * p.uy
+    let qy = sz * p.ux - sx * p.uz
+    let qz = sx * p.uy - sy * p.ux
+    let v = (r.dx * qx + r.dy * qy + r.dz * qz) * inv
+    let t = (p.vx * qx + p.vy * qy + p.vz * qz) * inv
+    let ok = (det != sp(0.0)) & (u >= sp(0.0)) & (v >= sp(0.0)) & (u + v <= sp(1.0)) & (t > sp(0.0)) & (t < sp(h.t))
+    let m = std.simd.boolx4.bitmask(ok)
+    if m == 0 { return false }
+    let ta = std.simd.f32x4.to_array(t)
+    let ua = std.simd.f32x4.to_array(u)
+    let va = std.simd.f32x4.to_array(v)
+    while m != 0 {
+        let i = std.u32.trailing_zeros(m).to_u64()
+        m = m & (m - 1)
+        if ta[i] < h.t { h = Hit { t: ta[i], u: ua[i], v: va[i], prim: p.id[i], inst } }
+    }
+    true
+}
+/// Strands are thin, so a segment is hit where the ray passes within its radius of the axis.
+@inline(always) priv fn hit_segs(p: SPack, r: WideRay, mut h: Hit, inst: u32) -> bool {
+    let wx = r.ox - p.ax
+    let wy = r.oy - p.ay
+    let wz = r.oz - p.az
+    let a = r.dx * r.dx + r.dy * r.dy + r.dz * r.dz
+    let b = r.dx * p.dx + r.dy * p.dy + r.dz * p.dz
+    let c = p.dx * p.dx + p.dy * p.dy + p.dz * p.dz
+    let d = r.dx * wx + r.dy * wy + r.dz * wz
+    let e = p.dx * wx + p.dy * wy + p.dz * wz
+    let den = vmax(a * c - b * b, sp(1.0e-20))
+    let s = vmin(vmax((a * e - b * d) / den, sp(0.0)), sp(1.0))
+    let t = (b * s - d) / a
+    let gx = wx + r.dx * t - p.dx * s
+    let gy = wy + r.dy * t - p.dy * s
+    let gz = wz + r.dz * t - p.dz * s
+    let rad = p.r + p.dr * s
+    let g2 = gx * gx + gy * gy + gz * gz
+    let tt = t - std.simd.f32x4.sqrt(vmax(rad * rad - g2, sp(0.0)) / a)
+    let ok = (g2 < rad * rad) & (tt > sp(0.0)) & (tt < sp(h.t))
+    let m = std.simd.boolx4.bitmask(ok)
+    if m == 0 { return false }
+    let ta = std.simd.f32x4.to_array(tt)
+    let sa = std.simd.f32x4.to_array(s)
+    // signed offset across the strand, for a round normal
+    let side = (gx * (r.dy * p.dz - r.dz * p.dy) + gy * (r.dz * p.dx - r.dx * p.dz) + gz * (r.dx * p.dy - r.dy * p.dx)) / (rad * std.simd.f32x4.sqrt(den))
+    let ga = std.simd.f32x4.to_array(side)
+    while m != 0 {
+        let i = std.u32.trailing_zeros(m).to_u64()
+        m = m & (m - 1)
+        if ta[i] < h.t { h = Hit { t: ta[i], u: sa[i], v: ga[i], prim: p.id[i], inst } }
+    }
+    true
+}
+
+/// Closest hit, or any hit when `any`.
+pub fn Blas.hit(b: Blas, o: simd<f32, 4>, d: simd<f32, 4>, mut h: Hit, inst: u32, any: bool) -> bool {
+    if b.tree.nodes.len() == 0 { return false }
+    let r = widen(o, d)
+    let st: [u32; 96] = [0u32; 96]
+    let sd: [f32; 96] = [0.0f32; 96]
+    let top: u64 = 1
+    let found = false
+    let tris = b.tri.len() > 0
+    while top > 0 {
+        top -= 1
+        if sd[top] >= h.t { continue }
+        let k = st[top]
+        if k & LEAF == 0 {
+            top = visit(b.tree.nodes[k.to_u64()], r, h.t, mut st, mut sd, top)
+        } else {
+            let at = (k & 0x7fffffff).to_u64()
+            if (if tris { hit_tris(b.tri[at], r, mut h, inst) } else { hit_segs(b.seg[at], r, mut h, inst) }) {
+                found = true
+                if any { return true }
+            }
+        }
+    }
+    found
+}
