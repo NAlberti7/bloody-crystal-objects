@@ -45,7 +45,7 @@ portrait: build
 poster: build
 	mkdir -p ../press
 	./pelagic 2048 40 0 1 "$(WORK)/poster" still
-	cp "$(WORK)/poster/f00000.png" ../press/analog-crystal-objects.png
+	cp "$(WORK)/poster/f00000.png" ../press/bloody-crystal-objects.png
 
 close: build
 	mkdir -p ../press

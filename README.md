@@ -1,4 +1,4 @@
-# analog crystal objects
+# bloody-crystal-objects
 
 A collection of playable objects by [nays](https://x.com/nays1_).
 

@@ -1,4 +1,4 @@
-/// Live organ for analog crystal objects.
+/// Live organ for bloody-crystal-objects.
 /// Drawbar ratios, levels, key click and envelopes translated from
 /// Pianato's src/audio/synth.ts. All oscillator and effect state lives in
 /// caller-allocated Wasm memory. No allocation on the audio thread.

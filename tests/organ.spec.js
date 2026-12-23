@@ -109,7 +109,7 @@ test('all seventeen keys slide and release at four different film poses', async 
 
 test('one looping film, a disabled arrow and separate GitHub and X links', async ({page}) => {
   await page.goto('/')
-  await expect(page).toHaveTitle('analog crystal objects')
+  await expect(page).toHaveTitle('bloody-crystal-objects')
   await expect(page.locator('body')).toHaveText('nays')
   await expect(page.locator('.signature')).toHaveAttribute('href','https://x.com/nays1_')
   const repo = page.getByRole('link', { name: 'View source on GitHub' })
