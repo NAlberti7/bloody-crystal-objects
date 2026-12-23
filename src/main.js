@@ -1,4 +1,5 @@
-import './collection.js'
+import { collection } from './collection.js'
+import { terminal, physicalKey } from './terminal.js'
 import * as audio from './audio.js'
 import { stage } from './stage.js'
 
@@ -7,7 +8,22 @@ const held = new Map()
 const sustained = new Set()
 let octave = 0
 let pedal = false
-const instrument = stage({ start, stop })
+const display = terminal(key => {
+  if (!computer) return
+  const id = physicalKey({ key })
+  if (id < 0) return
+  start('input', id, 1, key)
+  stop('input')
+})
+const instrument = stage({ start, stop, terminal: display })
+let computer = false
+
+collection(object => {
+  panic()
+  display.clear()
+  computer = object.id === 'computer'
+  instrument.select(object)
+})
 
 audio.prime()
 // Any gesture unlocks the water, including a touch away from the instrument.
@@ -15,18 +31,24 @@ for (const name of ['pointerdown', 'keydown', 'touchend', 'click']) {
   window.addEventListener(name, audio.wake, { capture: true, passive: true })
 }
 
-function start(source, id, velocity = 0.8) {
+function start(source, id, velocity = 0.8, character) {
   if (held.get(source) === id) return
   stop(source)
   if (id < 0) return
   held.set(source, id)
+  if (computer) {
+    display.type(id, character)
+    audio.keystroke(id)
+    instrument.light(id, true)
+    return
+  }
   sustained.delete(id)
   audio.down(id, 53 + id + octave * 12, velocity)
   instrument.light(id, true)
 }
 
 function release(id) {
-  audio.up(id)
+  if (!computer) audio.up(id)
   instrument.light(id, false)
 }
 function stop(source) {
@@ -46,7 +68,20 @@ function panic() {
 }
 
 window.addEventListener('keydown', e => {
-  if (e.metaKey || e.altKey || e.ctrlKey || e.repeat) return
+  if (e.metaKey || e.altKey || e.ctrlKey) return
+  if (e.repeat) {
+    if (e.target.classList?.contains('crt-input')) e.preventDefault()
+    return
+  }
+  if ((e.code === 'Enter' || e.code === 'Space') && e.target.closest?.('a, button')) return
+  if (computer) {
+    if (e.isComposing) return
+    const key = physicalKey(e)
+    if (key < 0) return
+    e.preventDefault()
+    start(e.code, key, 1, e.key)
+    return
+  }
   const id = codes.indexOf(e.code)
   if (id >= 0) start(e.code, id)
   else if (e.code === 'KeyZ' || e.code === 'KeyX') {
@@ -59,7 +94,7 @@ window.addEventListener('keydown', e => {
   e.preventDefault()
 })
 window.addEventListener('keyup', e => {
-  if (e.code === 'Space') {
+  if (!computer && e.code === 'Space') {
     pedal = false
     sustained.forEach(release)
     sustained.clear()

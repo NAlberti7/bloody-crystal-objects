@@ -36,6 +36,16 @@ video, canvas {
 video { pointer-events: none }
 .plate.portrait #film { width:50%; height:225%; left:25%; top:-62.5% }
 canvas { touch-action: none }
+.crt-input {
+  position: fixed;
+  left: 50%;
+  top: 35%;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 16px;
+}
 footer {
   position: absolute;
   inset: auto max(28px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(28px,env(safe-area-inset-left));
@@ -113,4 +123,19 @@ footer {
 }
 @media (min-aspect-ratio: 21/10) {
   .plate { width: 225dvh; mask-image: linear-gradient(90deg, transparent, #000 18% 82%, transparent) }
+}
+
+/* Dissolve only the moving plate. The footer stays in place. */
+@media (prefers-reduced-motion: no-preference) {
+  .plate { view-transition-name: scene }
+  ::view-transition-old(scene) { animation: submerge .42s ease-in both }
+  ::view-transition-new(scene) { animation: surface .6s cubic-bezier(.22,.82,.33,1) both }
+  ::view-transition-group(scene) { animation-duration: .6s }
+  @keyframes submerge {
+    to { opacity: 0; transform: translateX(-1.4%) scale(.98); filter: blur(6px) }
+  }
+  @keyframes surface {
+    from { opacity: 0; transform: translateX(1.4%) scale(1.025); filter: blur(6px) }
+    to { opacity: 1; transform: none; filter: blur(0) }
+  }
 }

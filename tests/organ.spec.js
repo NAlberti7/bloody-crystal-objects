@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { Organ } from '../public/engine.js'
 const map = JSON.parse(readFileSync('public/media/keys.json'))
+const terminal = JSON.parse(readFileSync('public/media/terminal.json'))
 const errors = []
 
 test.beforeEach(async ({page}) => {
@@ -109,7 +110,7 @@ test('all seventeen keys slide and release at four different film poses', async 
   }
 })
 
-test('one looping film, a disabled arrow and separate GitHub and X links', async ({page}) => {
+test('one looping film, an enabled arrow and separate GitHub and X links', async ({page}) => {
   await page.goto('/')
   await expect(page).toHaveTitle('bloody-crystal-objects')
   await expect(page.locator('body')).toHaveText('nays')
@@ -118,7 +119,7 @@ test('one looping film, a disabled arrow and separate GitHub and X links', async
   await expect(repo).toHaveAttribute('href', 'https://github.com/NAlberti7/bloody-crystal-objects')
   await expect(repo).toHaveAttribute('target', '_blank')
   await expect.poll(() => repo.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
-  await expect(page.locator('#next')).toBeDisabled()
+  await expect(page.locator('#next')).toBeEnabled()
   await expect(page.locator('video')).toHaveCount(1)
   await expect(page.locator('#film')).toHaveJSProperty('loop', true)
   await expect(page.getByRole('slider')).toHaveCount(0)
@@ -138,4 +139,84 @@ test('portrait playback, touch and responsive framing', async ({page}) => {
   await expect.poll(()=>page.evaluate(()=>window.notes.some(e=>e[0]==='strike'&&e[1]===0))).toBe(true)
   await page.setViewportSize({width:1024,height:600})
   await expect(page.locator('#film')).toHaveAttribute('src',/pelagic.mp4/)
+})
+
+test('switching releases a chord, routes typing to the CRT and restores the organ', async ({page}) => {
+  await page.goto('/')
+  await page.keyboard.down('a')
+  await expect.poll(()=>page.evaluate(()=>window.notes.some(e=>e[0]==='strike'))).toBe(true)
+  await page.locator('#next').click()
+  await expect(page).toHaveURL(/#computer$/)
+  await expect(page.locator('#film')).toHaveAttribute('src', /terminal\.mp4/)
+  await page.keyboard.up('a')
+  await page.waitForFunction(()=>document.querySelector('#film').currentTime>.05)
+  await expect.poll(()=>page.evaluate(()=>window.notes.at(-1)[0])).toBe('allOff')
+  await page.keyboard.type('nays')
+  await page.keyboard.press('Enter')
+  const events = await page.evaluate(()=>window.notes)
+  expect(events.filter(e=>e[0]==='keystroke')).toHaveLength(5)
+  expect(events.filter(e=>e[0]==='strike')).toHaveLength(1)
+  await expect.poll(()=>page.evaluate(()=>{
+    const canvas = document.querySelector('#keys')
+    return canvas.getContext('2d').getImageData(910,395,370,165).data.some(v=>v>0)
+  })).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect.poll(()=>page.evaluate(()=>{
+    const canvas = document.querySelector('#keys')
+    return canvas.getContext('2d').getImageData(910,395,370,165).data.some(v=>v>0)
+  })).toBe(false)
+  await page.locator('#next').click()
+  await expect(page.locator('#film')).toHaveAttribute('src', /pelagic\.mp4/)
+  await page.keyboard.press('a')
+  await expect.poll(()=>page.evaluate(()=>window.notes.at(-1)[0])).toBe('release')
+  await page.goBack()
+  await expect(page.locator('#film')).toHaveAttribute('src', /terminal\.mp4/)
+})
+
+test('every computer switch is reachable and the projection follows the film', async ({page}) => {
+  expect(terminal).toHaveLength(144)
+  expect(terminal[0][0]).toHaveLength(63)
+  expect(terminal[0][1]).not.toEqual(terminal[36][1])
+  await page.goto('/#computer')
+  await page.waitForFunction(()=>document.querySelector('#film').currentTime>.05)
+  await page.mouse.click(22,22)
+  await expect.poll(()=>page.evaluate(()=>window.notes.length)).toBeGreaterThan(0)
+  for (const f of [0,36,84,122]) {
+    await still(page,f)
+    await page.evaluate(()=>window.notes.length=0)
+    const box=await page.locator('#keys').boundingBox()
+    for (const q of terminal[f][0]) {
+      const x=box.x+(q[0]+q[4])*box.width/4000
+      const y=box.y+(q[1]+q[5])*box.height/2000
+      await page.mouse.click(x,y)
+    }
+    const keys=await page.evaluate(()=>window.notes.filter(e=>e[0]==='keystroke').map(e=>e[1]))
+    expect(keys).toEqual(Array.from({length:63},(_,i)=>i))
+  }
+})
+
+test('a direct mobile link opens the computer and keeps the footer', async ({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/#computer')
+  await expect(page.locator('#film')).toHaveAttribute('src', /terminal-portrait\.mp4/)
+  await expect(page.locator('body')).toHaveText('nays')
+  await page.waitForFunction(()=>document.querySelector('#film').currentTime>.04)
+  await still(page,0)
+  const q=terminal[0][0][59]
+  const box=await page.locator('#keys').boundingBox()
+  const x=box.x+(q[0]+q[4])*box.width/4000
+  const y=box.y+(q[1]+q[5])*box.height/2000
+  const client=await page.context().newCDPSession(page)
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await expect.poll(()=>page.evaluate(()=>window.notes.some(e=>e[0]==='keystroke'&&e[1]===59))).toBe(true)
+  const tube={x:box.x+box.width*.538,y:box.y+box.height*.413}
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[tube]})
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await expect(page.locator('.crt-input')).toBeFocused()
+  await page.keyboard.insertText('a')
+  await expect.poll(()=>page.evaluate(()=>window.notes.at(-1))).toEqual(['keystroke',29])
+  await expect(page.locator('.crt-input')).toHaveValue('')
+  await page.setViewportSize({width:1024,height:600})
+  await expect(page.locator('#film')).toHaveAttribute('src', /media\/terminal\.mp4/)
 })
