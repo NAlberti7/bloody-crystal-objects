@@ -5,9 +5,10 @@ ID := $(shell cat $(SRC) | cksum | cut -d ' ' -f 1)
 WORK ?= temp/$(ID)
 MEDIA := ../public/media
 FLAGS := -loglevel error -y
-VIDEO := -an -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v libx264 -movflags +faststart -color_primaries bt709 -color_trc bt709 -colorspace bt709
+H264 := -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v libx264 -movflags +faststart -color_primaries bt709 -color_trc bt709 -colorspace bt709
+VIDEO := -an $(H264)
 
-.PHONY: all build test audio maps live portrait poster close terminal computer-photo
+.PHONY: all build test audio maps live portrait poster close terminal computer-photo movie
 all: audio maps live portrait terminal
 
 build:
@@ -39,6 +40,14 @@ computer-photo: build
 	mkdir -p ../press
 	./pelagic 2048 32 0 1 "$(WORK)/computer-photo" computer
 	cp "$(WORK)/computer-photo/f00000.png" ../press/computer.png
+
+# The square performance plays the keys in time with the original recording.
+movie: build
+	mkdir -p renders
+	./pelagic 1280 15 0 145 "$(WORK)/motion"
+	cmp "$(WORK)/motion/f00000.png" "$(WORK)/motion/f00144.png"
+	$(FFMPEG) $(FLAGS) -framerate 24 -i "$(WORK)/motion/f%05d.png" -i ../press/bloody-crystal-objects.mp4 \
+	    -map 0:v:0 -map 1:a:0 -t 6 $(H264) -preset slow -crf 15 -g 48 -c:a copy renders/Pelagic-Pez.mp4
 
 live: build
 	./pelagic 1152 15 0 145 "$(WORK)/live" live
