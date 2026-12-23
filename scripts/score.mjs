@@ -18,6 +18,10 @@ function run(frame, length) {
 }
 // Keep the third pass, with the previous notes' tails already ringing.
 for(let pass = 0; pass < 3; pass++) {
+  if (process.argv.includes('--water')) {
+    run(0, cycle)
+    continue
+  }
   for(const [index, midi] of notes.entries()) {
     const start = index * beat
     run(start, 1920)

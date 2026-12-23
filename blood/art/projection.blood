@@ -46,3 +46,41 @@ pub fn project_keys() needs { std.sys.Stdio } fails { std.sys.IoError } {
     }
     std.sys.Stdio.write_out("]\n")?
 }
+
+/// A quad for each switch, followed by three points defining the writing
+/// surface. Keep the text inset from the part of the CRT that rolls away.
+pub fn project_terminal() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = World.new()
+    build_computer(mut w)
+    std.sys.Stdio.write_out("[")?
+    for f in 0..LOOP_FRAMES {
+        let s = computer_at(w,f.to_f32(),true)
+        let root = s.insts[1].x0
+        if f>0 { std.sys.Stdio.write_out(",\n")? }
+        std.sys.Stdio.write_out("[[")?
+        for row in 0u32..5 {
+            let count: u32 = if row==4 { 5 } else { 12 }
+            for col in 0..count+2 {
+                let edge = col==0 || col==count+1
+                let x = if edge {
+                    (if col==0 { -1.0 } else { 1.0 })*(if row==4 { 1.565 } else { 1.644 })
+                } else { cap_x(row,col-1) }
+                let key = mul(root,key_deck(row,x))
+                let r = if edge { 0.18 } else { 0.5*cap_width(row,col-1) }
+                let h = if (col==0 && row==1) || (col==count+1 && row>=3) { 0.131f32 } else { 0.093f32 }
+                let a = xy(s.cam,key,-r,h,-0.126)
+                let b = xy(s.cam,key,r,h,-0.126)
+                let c = xy(s.cam,key,r,h,0.126)
+                let d = xy(s.cam,key,-r,h,0.126)
+                if row+col>0 { std.sys.Stdio.write_out(",")? }
+                std.sys.Stdio.write_out("[$a,$b,$c,$d]")?
+            }
+        }
+        let crt = mul(root,fascia())
+        let a = xy(s.cam,crt,-1.32,2.94,0.077)
+        let b = xy(s.cam,crt,1.18,2.94,0.107)
+        let c = xy(s.cam,crt,-1.32,2.48,0.042)
+        std.sys.Stdio.write_out("],[$a,$b,$c]]")?
+    }
+    std.sys.Stdio.write_out("]\n")?
+}

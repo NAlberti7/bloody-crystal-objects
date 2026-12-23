@@ -1,0 +1,137 @@
+/// Lighting for the lower, near-horizontal camera. The back of the tank
+/// dissolves into a softly illuminated floor without a hard horizon.
+namespace pelagic
+
+pub fn tank(s: Stage, o: simd<f32,4>, d: simd<f32,4>) -> simd<f32,4> {
+    let cam = s.cam
+    let f = norm(cam.q0-cam.p0)
+    let r = norm(cross(f,cam.up))
+    let u = cross(r,f)
+    let v = o-cam.p0+d*sp(33.0)
+    let k = 1.0/(2.0*cam.zoom*fmax(1.0,dot(f,v)))
+    let x = dot(r,v)*k
+    let y = -dot(u,v)*k
+    let a = s.t.sin()
+    let b = s.t.cos()
+    let n = noise(v3(x*4.0,y*3.0,a*0.174))
+    let beam = x-0.157+0.113*y+0.014*a+0.023*n
+    let shaft = gauss(beam,0.164)+0.48*gauss(beam+0.063,0.379)
+    let pool = gauss(x-0.18,0.381)*gauss(y-0.289,0.207)
+    let fog = v3(0.041,0.057,0.053)+v3(0.054,0.061,0.056)*sp(shaft*(0.81-y*0.41))
+    let floor = v3(0.086,0.141,0.142)+v3(0.072,0.085,0.084)*sp(pool)
+    let p = v3((x-0.13*y)*10.141,0.28*a,y*37.96)
+    let caustic = (flux(p,s.t)+0.71*flux(p*sp(1.67),s.t))*gauss(x-0.077,0.329)*(gauss(y-0.389,0.024)+gauss(y-0.463,0.019))
+    let edge = y-0.366-0.172*sq(2.2*x+0.72)+n*0.018+0.003*a
+    let shadow = smooth(-0.015,0.037,edge)*smooth(0.183,-0.147,x-0.19*y+0.009*b)
+    let seabed = floor*sp(1.0-0.798*shadow)+v3(0.042,0.056,0.059)*sp(caustic)
+    let c = mix3(fog,seabed,smooth(-0.122,0.38,y))
+    c*sp(1.0+0.099*n+0.014*noise(p*sp(5.0)))
+}
+
+/// An old green-blue phosphor with a weak raster and a slowly rolling
+/// retrace band. Letterforms are generated from the stroke font at build time.
+priv fn raster(w: World, p: simd<f32,4>, t: f32) -> simd<f32,4> {
+    let x = vx(p)
+    let y = vy(p)-3.6
+    let row = (0.835-y+0.012*sq(x))*14.13
+    let i = fmax(0.0,row).to_u64()
+    let u = x+1.356-0.023*y*y
+    if row<0.0 || i>=w.tex.len() || u<0.0 { return sp(0.0) }
+    let tex = w.tex[i]
+    let ink = smooth(0.095,-0.057,tex.at(u/(0.079*tex.aspect),1.0-fract(row)))
+    let scan = 0.796+0.204*(y*316.0).cos()
+    let band = 1.0+0.32*gauss(fract(row*0.040-t/TAU)-0.372,0.085)
+    let cursor = if i==18 && u>0.551 && u<0.596 && fract(row)>0.6 && (3.0*t).cos()>0.0 { 1.0f32 } else { 0.0f32 }
+    let value = if i==0 && u<1.265 { 0.91-ink*0.88 } else { ink+cursor }
+    v3(0.011,0.053,0.065)*sp(value*scan*band)
+}
+
+/// A broad reflection, a series of bright flags and two secondary
+/// reflections from the return surface of the CRT.
+pub fn screen(w: World, p: simd<f32,4>, t: f32) -> simd<f32,4> {
+    let x = vx(p)
+    let y = vy(p)-3.60
+    let u = x-0.221-0.171*t.sin()+0.38*(y-0.98)
+    let v = y-0.993+0.073*(1.0-t.cos())+0.157*x+0.016*(x*14.6+y*9.2).sin()
+    let corner = sq(sq(x/1.521))+sq(sq(y/1.344))
+    let matte = v3(0.041,0.051,0.043)*sp(1.0-0.385*sat(corner))
+    let fog = v3(0.038,0.044,0.044)*sp(gauss(y+1.25,0.637)+0.14)
+    let crest = gauss(u,0.23)*gauss(v,0.122)
+    let aura = gauss(u,0.46)*gauss(v,0.312)
+    let strip = gauss(v-0.165+0.065*sq(x+0.48),0.027)*gauss(u+0.44,0.521)
+    let light = (1.386*crest+0.241*aura+0.872*strip)*smooth(0.43,0.185,u)
+    let pane = gauss(u-0.218,0.079)*gauss(v-0.151,0.093)+gauss(u-0.491,0.061)*gauss(v-0.093,0.121)
+    let spill = gauss(x-0.659-0.04*t.sin()+0.227*sq(y),0.086)*gauss(y-0.491,0.455)
+    let echo = gauss(x-0.584+0.56*(y+0.981),0.096)*gauss(y+0.981,0.052)
+    let shine = v3(0.739,0.928,1.062)*sp(light+pane*1.443+0.106*spill+0.292*echo)
+    let amber = v3(0.198,0.121,0.097)*sp(gauss(x-0.646-0.071*t.sin(),0.088)*gauss(y-0.028,0.18))
+    let edge = gauss(corner-0.75,0.185)*(0.054+0.046*(4.0*x).cos())*gauss(y+1.24,0.282)
+    let grain = rnd((vx(p)*288.0+550.0).to_u32(),(vy(p)*288.0).to_u32())
+    let dust = smooth(0.967,1.0,grain)*(0.081+0.604*gauss(y+1.18,0.326))
+    matte + fog + shine + amber + g3(dust+edge)+raster(w,p,t)
+}
+
+/// Light from the power board and the submerged white strips above the set.
+pub fn lamp_falloff(p: simd<f32,4>) -> f32 {
+    let q = (p-v3(-1.87,3.498,-4.317))*v3(1.10,0.831,0.81)
+    let d = dot(q,q)
+    1.0/(0.041+0.78*d+0.146*d*d)
+}
+
+pub fn cabinet_glints(p: simd<f32,4>, ray: simd<f32,4>, t: f32, blur: f32) -> simd<f32,4> {
+    let x = vx(ray)+0.024*vx(p)
+    let y = vy(ray)+0.021*vy(p)
+    let z = vz(ray)+0.026*vz(p)
+    let k = 0.023*t.sin()
+    let panel = gauss(x-0.311-k,0.295)*gauss(y-0.785,0.159)
+    let rail = gauss(z+0.817+0.18*y+k,0.019+blur)*gauss(y-0.387,0.489)
+    let strip = gauss(y-0.43-0.16*x-k,0.019+blur)*gauss(z-0.453,0.41)
+    let line = gauss(x+0.42-0.211*y-k,0.009+blur)*gauss(z-0.433,0.384)
+    let a = gauss(vx(p)-1.68-0.217*t.sin(),0.439)*gauss(vy(p)-5.41,0.319)
+    let b = gauss(vx(p)-2.259,0.179)*gauss(vy(p)-3.38-0.451*t.sin(),0.624)
+    let c = gauss(vx(p)+1.488,0.238)*gauss(vy(p)-2.398,0.294)
+    let flash = (4.24*a+0.98*b+2.63*c)*smooth(-1.279,-0.065,vz(p))
+    let right = gauss(vx(p)-2.188,0.265)*gauss(vy(p)-0.764,0.128)*gauss(vz(p)-2.013,0.365)
+    let foot = gauss(vx(p)+2.23,0.419)*gauss(vy(p)-0.452,0.286)*gauss(vz(p)-0.337,1.892)
+    let lower = gauss(vx(p)-1.01+0.211*t.cos(),0.651)*gauss(vy(p)-1.84,0.297)*gauss(vz(p),0.251)
+    flash += 3.81*right+0.416*foot+0.931*lower
+    let w = 0.021/(0.021+blur)
+    let sky = v3(0.119,0.174,0.192)*sp(0.37+0.78*sat(y+0.251))
+    let soft = 11.24*panel+18.9*rail+21.07*strip+20.53*line
+    let key = v3(0.769,0.936,1.0)*sp((soft*w+0.168)*(0.437+flash))
+    let env = glints(p,ray,blur,t)*v3(0.612,0.757,0.991)
+    let rim = v3(0.94,0.982,1.0)*sp(flash*(1.86+3.76*gauss(y-0.24,0.34)))
+    sky+env+key+rim+v3(1.00,0.274,0.049)*sp(lamp_falloff(p)*1.32)
+}
+
+pub fn component(w: World, s: Stage, mat: u32, p: simd<f32,4>, local: simd<f32,4>, n: simd<f32,4>, d: simd<f32,4>, visibility: f32, direct: f32) -> simd<f32,4> {
+    let top = sat(vy(n))
+    let graze = sq(sq(1.0-sat(-dot(n,d))))
+    let warm = v3(1.0,0.311,0.076)*sp(lamp_falloff(local))
+    let ray = reflect(d,n)
+    let key = 1.07+0.21*flux(p,s.t)
+    let sun = v3(0.901,0.953,1.0)*sp(key*direct*(0.752+0.215*top))
+    let bounce = v3(0.139,0.179,0.172)*sp(0.77+top*0.413)
+    let kick = gauss(vy(local)-4.874,0.682)*gauss(vz(local)+4.87,1.523)
+    let l = (sun+bounce+warm+v3(0.629,0.691,0.729)*sp(kick))*sp(visibility)
+    let rough: f32 = match mat { GUNMETAL => 0.185, FLAT_WIRE => 0.33, BEZEL => 0.094, BOARD => 0.19, RUBBER => 0.28, PBT => 0.128, _ => 0.016 }
+    let spec = cabinet_glints(local,ray,s.t,rough)
+    if mat==PBT {
+        let white = v3(0.714,0.699,0.529)
+        return white*(l*sp(0.773)+g3(0.251+0.322*top))*sp(0.41+0.59*visibility)+spec*sp(0.024)
+    }
+    if mat==FLAT_WIRE { return (v3(0.292,0.274,0.259)*l+v3(0.139,0.108,0.091))*sp(0.678+0.72*top) }
+    if mat==GUNMETAL || mat==BEZEL {
+        let sheen = if mat==BEZEL { 0.022f32 } else { 0.033f32 }
+        return (v3(0.205,0.251,0.238)*l+spec*sp(sheen+0.028*graze)+v3(0.043,0.047,0.046))*sp(visibility)
+    }
+    let dye = match mat {
+        BRASS => v3(0.272,0.148,0.06), COPPER => v3(0.33,0.071,0.019),
+        TITAN => v3(0.083,0.090,0.092), TIN => v3(0.295,0.319,0.321),
+        SILVER => v3(0.455,0.478,0.493), INK => v3(0.737,0.752,0.683),
+        BOARD => v3(0.106,0.117,0.103), _ => v3(0.029,0.035,0.037)
+    }
+    let metallic = mat==TIN || mat==SILVER || mat==COPPER || mat==BRASS || mat==TITAN
+    let sheen = if metallic { dye*sp(0.837) } else { g3(if mat==EBONY { 0.061 } else { 0.018 }) }
+    dye*l + spec*mix3(sheen,g3(0.442),graze)*sp(visibility*0.721)+warm*sp(0.054)+g3(0.009)
+}

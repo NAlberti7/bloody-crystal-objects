@@ -1,0 +1,329 @@
+/// Logic, power supply, vacuum tube supports and the ribbon loom.
+namespace pelagic
+
+/// Each board is assembled in XZ with the solder side facing up.
+priv fn wafer(mut m: Mesh, x: f32, y: f32, z: f32, width: f32, pins: u32) {
+    let length = 0.036*pins.to_f32()+0.041
+    block(mut m,x,y+0.032,z,width,length,0.067,0.009,RUBBER)
+    for i in 0..pins {
+        let a = z-length*0.5+0.036*i.to_f32()+0.033
+        for s in [-1.0f32,1.0f32] {
+            block(mut m,x+width*0.539*s,y+0.016,a,0.052,0.016,0.032,0.0,TIN)
+        }
+    }
+    strip(mut m,x,y+0.068,z-length*0.36,width*0.674,0.012,TIN)
+}
+
+priv fn traces(mut m: Mesh, w: f32, d: f32, seed: u32) {
+    for j in 0u32..64 {
+        let x = rnd_in(j,seed,-w,w)
+        let z = rnd_in(j,seed+1,-d,d)
+        let delta = (w-fabs(x))*rnd(j,seed+2)
+        let l = (d-fabs(z))*rnd(j,seed+3)
+        let mat = if j%3==0 { BRASS } else { TITAN }
+        strip(mut m,x,0.001,z+l*0.5,0.009,l+0.008,mat)
+        strip(mut m,x+delta*0.5,0.002,z+l,delta,0.008,mat)
+        block(mut m,x+delta,0.009,z+l,0.048,0.026,0.016,0.0,if j%4==0 { SILVER } else { COPPER })
+        if j%3==0 { drum(mut m,x,0.012,z,0.023,0.021,TIN) }
+    }
+}
+
+priv fn power_board(mut m: Mesh) {
+    let pcb = Mesh.new()
+    block(mut pcb,0.0,-0.032,0.0,3.774,2.057,0.064,0.029,BOARD)
+    traces(mut pcb,1.851,0.96,319)
+    for i in 0u32..25 {
+        let x = -1.611+0.316*(i%11).to_f32()
+        let z = if i<11 { -0.676f32 } else if i<22 { 0.662 } else { 0.263 }
+        if i==5 || i==6 || i==17 || i==15 { continue }
+        if i%3==0 {
+            wafer(mut pcb,x,0.0,z,0.13,i%6+4)
+        } else {
+            let h = 0.077+0.134*rnd(i,351)
+            drum(mut pcb,x,h*0.5,z,0.059,h,if i%4==1 { COPPER } else { TITAN })
+            drum(mut pcb,x,h+0.006,z,0.052,0.011,TIN)
+            block(mut pcb,x-0.108,0.022,z,0.065,0.21,0.044,0.006,if i%4==1 { BRASS } else { RUBBER })
+        }
+    }
+    for x in [-1.711f32,1.711f32] {
+        for z in [-0.832f32,0.832f32] {
+            drum(mut pcb,x,0.024,z,0.078,0.043,BRASS)
+            screw(mut pcb,x,0.057,z,0.062)
+        }
+    }
+    for i in 0u32..8 {
+        let x = -1.464+0.069*i.to_f32()
+        drum(mut pcb,x,0.054,0.096,0.022,0.109,SILVER)
+        block(mut pcb,x,0.079,-0.087,0.031,0.172,0.154,0.0,RUBBER)
+    }
+    block(mut pcb,0.731,0.041,-0.076,0.165,0.211,0.085,0.021,TITAN)
+    wafer(mut pcb,-0.762,0.0,0.259,0.136,10)
+    wafer(mut pcb,1.157,0.0,0.094,0.18,7)
+    m.add(pcb,mul(move_by(-1.939,3.048,-4.76),rot_z(PI*0.5)))
+    // The lamp sits behind the ribbon. A smaller pilot is visible lower down.
+    block(mut m,-1.755,3.537,-4.171,0.468,0.562,0.203,0.072,LAMP)
+    block(mut m,-2.08,3.588,-4.404,0.117,0.368,0.088,0.034,LAMP)
+    block(mut m,-2.111,1.841,-5.58,0.061,0.055,0.034,0.023,LAMP)
+    block(mut m,-2.115,3.56,-5.03,0.184,0.132,0.335,0.036,TIN)
+    block(mut m,-2.16,3.56,-4.951,0.118,0.041,0.304,0.008,RUBBER)
+    block(mut m,-1.86,3.844,-1.39,0.241,0.309,0.451,0.043,TITAN)
+    block(mut m,-1.98,3.844,-1.452,0.047,0.208,0.385,0.019,TIN)
+    for i in 0u32..11 {
+        let y = 3.448+i.to_f32()*0.022
+        let mat = if i==0 { COPPER } else { FLAT_WIRE }
+        cable(mut m,v3(-2.148,y,-4.94),v3(-2.153,y,-4.62),v3(-2.094,y-0.187,-3.39),v3(-2.074,y-0.121,-3.082),0.012,mat)
+        cable(mut m,v3(-2.074,y-0.121,-3.082),v3(-2.048,y-0.107,-2.689),v3(-2.079,y+0.303,-2.653),v3(-1.979,y+0.280,-1.46),0.012,mat)
+    }
+}
+
+priv fn tube_hardware(mut m: Mesh) {
+    // Bent steel yoke under the glass. The porcelain terminal is insulated
+    // from the bell with two thin concentric bushings.
+    let cover = Mesh.new()
+    block(mut cover,0.0,0.0,0.0,2.27,2.372,0.318,0.151,GUNMETAL)
+    block(mut cover,0.0,0.031,0.239,2.504,0.965,0.302,0.118,GUNMETAL)
+    block(mut cover,-0.882,0.178,-0.405,0.061,1.255,0.012,0.005,TITAN)
+    block(mut cover,0.752,0.178,-0.451,0.033,1.479,0.017,0.005,TIN)
+    for i in 0u32..9 {
+        let z = -0.761+i.to_f32()*0.119
+        block(mut cover,-1.044,0.164,z,0.134,0.034,0.009,0.004,TITAN)
+    }
+    drum(mut cover,-0.245,0.166,0.533,0.222,0.135,TITAN)
+    drum(mut cover,-0.245,0.259,0.533,0.161,0.086,RUBBER)
+    drum(mut cover,-0.245,0.312,0.533,0.132,0.043,BOARD)
+    cover.torus(move_by(-0.245,0.309,0.533),0.144,0.008,32,8,TIN)
+    for y in [-1.211f32,1.201f32] {
+        block(mut cover,y,0.052,0.807,0.158,0.371,0.349,0.037,GUNMETAL)
+        screw(mut cover,y,0.244,0.862,0.083)
+    }
+    for i in 0u32..6 {
+        screw(mut cover,0.667-0.249*i.to_f32(),0.189,0.56,0.037)
+    }
+    m.add(cover,mul(move_by(-1.608,3.51,-2.271),rot_z(PI*0.5)))
+    for i in 0u32..3 {
+        let x = -1.851-i.to_f32()*0.063
+        cable(mut m,v3(x,4.722,-0.605),v3(x-0.06,5.068,-1.812),v3(x,4.924,-3.099),v3(x,3.976,-2.29),0.021,RUBBER)
+        cable(mut m,v3(x,3.976,-2.29),v3(x-0.016,3.124,-1.982),v3(x,2.711,-1.742),v3(x,2.258,-1.823),0.016,if i==0 { TIN } else { RUBBER })
+    }
+    for i in 0u32..6 {
+        let x = -1.841-0.066*i.to_f32()
+        let j = i.to_f32()
+        let mat = match i { 0 => BRASS, 1 => RUBBER, 2 => COPPER, 3 => TITAN, 4 => TIN, _ => RUBBER }
+        let y = 1.551+0.071*j
+        cable(mut m,v3(x,3.41,-3.723),v3(x+0.22,2.462,-3.751),v3(x,1.661,-4.133),v3(x,y,-3.172),0.017,mat)
+        cable(mut m,v3(x,y,-3.172),v3(x,2.142-j*0.067,-2.70),v3(x-0.042,1.36,-1.95),v3(x,1.276,-0.36),0.021,mat)
+    }
+    for i in 0u32..4 {
+        let r = i.to_f32()*0.066
+        cable(mut m,v3(-2.046,1.151,-0.253+r),v3(-2.063,0.904,-2.11-r),v3(-2.042,1.61+r,-2.481-r),v3(-2.012,1.614+r,-1.496),0.021,FLAT_WIRE)
+        cable(mut m,v3(-2.012,1.614+r,-1.496),v3(-1.92,1.614+r,-1.054),v3(-2.028,1.683,-0.36),v3(-2.084,2.433,-0.63),0.019,if i==1 { COPPER } else { TITAN })
+    }
+    cable(mut m,v3(-2.088,3.519,-3.22),v3(-2.166,3.081,-3.216),v3(-2.127,1.78,-5.342),v3(-2.142,1.122,-5.02),0.032,FLAT_WIRE)
+}
+
+priv fn backplane(mut m: Mesh) {
+    let panel = Mesh.new()
+    block(mut panel,0.0,-0.068,0.0,3.856,3.496,0.133,0.065,GUNMETAL)
+    traces(mut panel,1.78,1.63,950)
+    for i in 0u32..26 {
+        let x = -1.57+0.238*(i%12).to_f32()
+        let z = if i<12 { 1.095f32 } else { -1.413f32 }
+        if i%3==0 { wafer(mut panel,x,0.0,z,0.181,9) }
+        else {
+            block(mut panel,x,0.021,z,0.113,0.131,0.042,0.006,TITAN)
+            drum(mut panel,x,0.093,z,0.051,0.113,if i%2==0 { SILVER } else { RUBBER })
+        }
+        drum(mut panel,x,0.014,z+0.31,0.022,0.023,TIN)
+    }
+    for i in 0u32..13 {
+        let x = -1.22+0.111*i.to_f32()
+        block(mut panel,x,0.131,-1.55,0.093,0.147,0.236,0.011,TIN)
+        block(mut panel,x,0.251,-1.55,0.014,0.101,0.011,0.0,TITAN)
+    }
+    m.add(panel,mul(move_by(0.0,3.234,-5.194),rot_x(PI*0.5)))
+    for i in 0u32..5 {
+        let y = 1.21+0.227*i.to_f32()
+        block(mut m,-1.12,y,-3.61,1.212,1.27,0.194,0.051,if i%2==0 { TITAN } else { GUNMETAL })
+        for j in 0u32..5 {
+            let z = -4.07+0.197*j.to_f32()
+            block(mut m,-1.756,y,z,0.148,0.082,0.059,0.016,if i==3 { COPPER } else { BRASS })
+        }
+    }
+    block(mut m,-1.517,3.561,-3.437,0.331,1.346,1.82,0.163,GUNMETAL)
+    for i in 0u32..8 {
+        let z = -3.903+0.129*i.to_f32()
+        let t = mul(move_by(-1.691,3.613,z),rot_z(PI*0.5))
+        m.cyl(t,0.159,0.11,0.016,24,if i%3==2 { BRASS } else { RUBBER })
+    }
+    for z in [-5.652f32,-4.907f32,-3.61f32,-1.281f32] {
+        drum(mut m,-2.046,1.293,z,0.116,0.369,if z < -3.8 { TITAN } else { RUBBER })
+        drum(mut m,-2.046,1.481,z,0.106,0.012,TIN)
+    }
+    for j in 0u32..7 {
+        let z = -4.669+0.375*j.to_f32()
+        block(mut m,-2.092,1.157,z,0.206,0.194,0.113,0.015,RUBBER)
+        for i in 0u32..5 {
+            block(mut m,-2.203,1.142,z-0.074+0.036*i.to_f32(),0.039,0.015,0.056,0.0,TIN)
+        }
+    }
+    for i in 0u32..5 {
+        let y = 1.738+0.06*i.to_f32()
+        cable(mut m,v3(-2.11,1.334,-3.67),v3(-2.091,2.29,-3.619),v3(-1.846,y,-3.211),v3(-1.784,y,-2.543),0.038,if i==0 { COPPER } else { RUBBER })
+    }
+    for i in 0u32..13 {
+        let z = -4.882+i.to_f32()*0.138
+        block(mut m,-1.843,5.024,z,0.133,0.049,0.083,0.008,if i%3==0 { TIN } else { TITAN })
+    }
+    // Spring clips, mounting rods and tie wires across the crown.
+    for x in [-1.791f32,1.793f32] {
+        block(mut m,x,5.097,-1.589,0.427,1.099,0.179,0.054,GUNMETAL)
+        drum(mut m,x,5.209,-1.283,0.141,0.108,TIN)
+        screw(mut m,x,5.272,-1.283,0.069)
+    }
+    for i in 0u32..4 {
+        let y = 5.14+i.to_f32()*0.042
+        let z = -0.897-0.13*i.to_f32()
+        cable(mut m,v3(-1.821,4.946,z),v3(-1.134,y+0.491,z),v3(1.209,y-0.021,z),v3(1.72,4.978,z),0.025,if i%2==0 { TIN } else { RUBBER })
+    }
+}
+
+priv fn base_hardware(mut m: Mesh, mut glass: Mesh) {
+    // Stack the two boards with a gap revealing the connector blocks.
+    let pcb = Mesh.new()
+    block(mut pcb,0.0,-0.06,0.0,4.164,7.11,0.113,0.051,TITAN)
+    traces(mut pcb,1.98,3.51,753)
+    for j in 0u32..16 {
+        let z = -3.306+0.462*(j%15).to_f32()
+        wafer(mut pcb,if j<15 { -1.814 } else { 0.211 },0.0,z,0.218,7)
+        block(mut pcb,-2.079,0.043,z,0.124,0.372,0.097,0.014,if j%3==0 { TIN } else { RUBBER })
+        block(mut pcb,-2.15,0.05,z,0.015,0.275,0.051,0.0,TITAN)
+    }
+    m.add(pcb,move_by(0.0,0.398,-2.06))
+    block(mut m,0.0,0.634,-2.069,4.151,7.281,0.092,0.034,GUNMETAL)
+    for z in [-4.788f32,-2.525f32,-1.682f32,-0.258f32,1.104f32] {
+        block(mut m,-2.111,0.631,z,0.246,0.605,0.352,0.025,TIN)
+        block(mut m,-2.237,0.602,z,0.008,0.429,0.188,0.0,if z < -1.4 { RUBBER } else { GUNMETAL })
+        if z < -1.4 { block(mut m,-2.25,0.59,z,0.012,0.296,0.038,0.0,BRASS) }
+    }
+    for i in 0u32..8 {
+        let x = -1.811+0.446*i.to_f32()
+        let z = if i>1 && i<6 { 1.414f32 } else { 1.650f32 }
+        block(mut m,x,0.582,z,0.399,0.111,0.161,0.023,if i%3==0 { TITAN } else { TIN })
+        block(mut m,x,0.572,z+0.076,0.287,0.057,0.055,0.009,if i==5 { COPPER } else { RUBBER })
+        let a = mul(move_by(x-0.146,0.613,z+0.04),rot_x(PI*0.5))
+        m.cyl(a,0.036,0.041,0.007,12,BRASS)
+        for j in 0u32..2 {
+            let y = 0.275+j.to_f32()*0.061+rnd(i,213)*0.12
+            cable(mut m,v3(x,0.441,1.573),v3(x+rnd_in(i,32,-0.37,0.49),y-0.051,1.716),v3(x+0.104,y+0.091,1.872),v3(x+0.398,0.491,1.594),0.013,if j==0 || i%3==0 { TITAN } else { TIN })
+        }
+    }
+    for sign in [-1.0f32,1.0f32] {
+        let x = 2.026*sign
+        for z in [-5.62f32,-3.53f32,-0.221f32,1.49f32] {
+            drum(mut m,x,0.472,z,0.108,0.442,TITAN)
+            drum(mut m,x,0.319,z,0.147,0.079,BRASS)
+            drum(mut m,x,0.679,z,0.133,0.135,TIN)
+            glass.torus(move_by(x,0.392,z),0.124,0.039,28,8,QUARTZ)
+        }
+        for j in 0u32..6 {
+            let y = 0.336+0.066*j.to_f32()
+            cable(mut m,v3(x,0.445,-4.7),v3(x*1.099,y-0.27,-4.212),v3(x*1.087,y+0.071,-2.435),v3(x,0.419,-0.367),0.016,if j%2==1 { TITAN } else { TIN })
+            cable(mut m,v3(x*0.82,0.514,0.142),v3(x*1.021,y-0.28,0.278),v3(x*1.124,y+0.108,1.743),v3(x*0.68,0.532,1.67),0.021,if j%2==0 { COPPER } else { TIN })
+        }
+    }
+}
+
+priv fn fascia_detail(mut m: Mesh, mut glass: Mesh) {
+    let front = Mesh.new()
+    let rim = Mesh.new()
+    block(mut front,0.0,1.361,-0.274,4.275,0.115,0.358,0.041,GUNMETAL)
+    for i in 0u32..12 {
+        let x = -1.886+i.to_f32()*0.341
+        block(mut front,x,1.116,-0.189,0.22,0.132,0.102,0.021,TIN)
+        if i==1 || i==9 || i==11 {
+            let a = mul(move_by(x,1.361,-0.132),rot_x(PI*0.5))
+            front.cyl(a,0.091,0.073,0.014,16,SILVER)
+            front.torus(a,0.118,0.013,20,8,TIN)
+        }
+    }
+    // A recessed cartridge slot with a polished pair of shutters.
+    block(mut front,0.0,1.362,-0.166,1.403,0.174,0.241,0.075,TIN)
+    block(mut front,0.0,1.362,-0.061,1.134,0.041,0.131,0.020,RUBBER)
+    for y in [1.287f32,1.436f32] {
+        block(mut front,0.0,y,-0.033,1.154,0.028,0.022,0.01,SILVER)
+    }
+    block(mut front,-0.589,1.36,-0.034,0.043,0.026,0.084,0.011,LAMP)
+    for i in 0u32..2 {
+        let x = 1.456+0.456*i.to_f32()
+        block(mut front,x,1.365,-0.073,0.319,0.159,0.155,0.065,COPPER)
+        block(mut rim,x,1.365,0.039,0.393,0.228,0.233,0.095,AMBER)
+        block(mut front,x-0.062,1.377,0.013,0.047,0.051,0.032,0.019,if i==0 { LAMP } else { BRASS })
+    }
+    // Exposed plug and the comb of contacts underneath the tube.
+    block(mut front,0.347,1.942,-0.32,1.621,0.376,0.166,0.052,TITAN)
+    for row in 0u32..2 {
+        let y = 1.88+row.to_f32()*0.105
+        block(mut front,0.339,y,-0.102,1.689,0.093,0.068,0.018,TIN)
+        for j in 0u32..43 {
+            let x = -0.425+0.036*j.to_f32()
+            block(mut front,x,y,-0.034,0.012,0.061,0.071,0.0,SILVER)
+        }
+    }
+    block(mut front,-0.632,1.944,-0.166,0.305,0.179,0.145,0.031,COPPER)
+    for s in [-1.0f32,1.0f32] {
+        for i in 0u32..5 {
+            if s<0.0 && i!=4 { continue }
+            let x = if i==0 { 1.361*s } else { 2.014*s }
+            let y = match i { 0 => 1.945, 1 => 2.341, 2 => 3.058, 3 => 4.154, _ => 4.895 }
+            let a = mul(move_by(x,y,-0.137),rot_x(PI*0.5))
+            front.cyl(a,0.076,0.134,0.023,24,TIN)
+            front.torus(a,0.095,0.018,24,6,SILVER)
+            block(mut front,x,y,-0.001,0.069,0.008,0.018,0.0,TITAN)
+            block(mut front,x,y,-0.001,0.019,0.008,0.075,0.0,TITAN)
+            if i==0 { rim.cyl(a,0.159,0.188,0.037,32,QUARTZ) }
+        }
+        for j in 0u32..5 {
+            let x = 1.712+0.064*j.to_f32()
+            let z = -0.132-0.047*j.to_f32()
+            let mat = if j%2==0 { TIN } else { TITAN }
+            cable(mut front,v3(1.139*s,1.978,z),v3(2.51*s,1.771,z-0.207),v3(x*s,2.253,z),v3(x*s,3.164,z),0.016,mat)
+            cable(mut front,v3(x*s,3.164,z),v3(1.38*s,4.1,z),v3(2.205*s,4.216,z),v3(1.393*s,5.094,z),0.014,mat)
+            let x0 = (1.14+0.079*j.to_f32())*s
+            cable(mut front,v3(x0,1.547,-0.21),v3(x0+0.532*s,1.51,-1.38),v3(x0+0.18*s,1.684,-1.37),v3(x0,2.35,-0.434),0.028,if j==0 { RUBBER } else { TIN })
+        }
+        block(mut front,1.647*s,4.967,-0.171,0.29,0.268,0.302,0.051,TIN)
+        for y in [1.274f32,2.153f32,4.724f32] {
+            let x = 2.217*s
+            block(mut front,x,y,-0.491,0.12,0.674,0.114,0.024,GUNMETAL)
+            let a = mul(move_by(x*1.014,y,-0.691),rot_z(-PI*0.5*s))
+            front.cyl(a,0.084,0.068,0.019,18,TIN)
+            front.torus(a,0.103,0.013,20,8,SILVER)
+        }
+    }
+    block(mut front,-1.915,3.561,-0.137,0.423,0.103,2.703,0.051,BEZEL)
+    for i in 0u32..3 {
+        let y = 2.578+0.738*i.to_f32()
+        block(mut front,-1.908,y,-0.084,0.266,0.008,0.009,0.004,TITAN)
+        block(mut front,-2.092,y+0.122,-0.084,0.062,0.008,0.018,0.001,TIN)
+    }
+    block(mut front,-1.882,2.173,-0.15,0.39,0.217,0.261,0.036,TITAN)
+    for z in [-0.238f32,-0.251f32,-0.623f32] {
+        cable(mut front,v3(-1.91,2.471,z),v3(-2.191,1.421,z),v3(-0.898,1.721,z),v3(-0.934,2.15,z),0.015,TIN)
+    }
+    m.add(front,fascia())
+    glass.add(rim,fascia())
+}
+
+pub fn chassis(mut m: Mesh, mut glass: Mesh) {
+    power_board(mut m)
+    tube_hardware(mut m)
+    backplane(mut m)
+    base_hardware(mut m,mut glass)
+    fascia_detail(mut m,mut glass)
+    block(mut m,0.0,1.072,-3.04,4.357,5.935,0.065,0.022,BOARD)
+    for i in 0u32..8 {
+        let x = -1.972+0.54*i.to_f32()
+        block(mut m,x,1.194,-0.924,0.315,0.593,0.178,0.028,TITAN)
+        screw(mut m,x,1.281,-0.946,0.052)
+    }
+}

@@ -49,10 +49,11 @@ pub struct Stage {
     /// Cyclic phase in radians.
     t: f32
     live: bool
+    terminal: bool
 }
 
 pub fn Stage.new(cam: Cam) -> Stage {
-    Stage { insts: [], tlas: Tree { nodes: [], packs: [], bound: Box3.none() }, cam, t: 0.0, live:false }
+    Stage { insts: [], tlas: Tree { nodes: [], packs: [], bound: Box3.none() }, cam, t: 0.0, live:false, terminal:false }
 }
 
 priv fn inst_box(b: Box3, x: Xf) -> Box3 {

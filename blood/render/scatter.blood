@@ -2,18 +2,20 @@ namespace pelagic
 
 /// Forward-scattering plankton and tiny silt particles. Project from a
 /// moving volume in front of the focus plane, with a depth-dependent blur.
-pub fn scatter(mut im: Plate, cam: Cam, t: f32) {
+pub fn scatter(mut im: Plate, cam: Cam, t: f32, terminal: bool, master: bool) {
     let eye = cam.p0
     let f = norm(cam.q0-cam.p0)
     let r = norm(cross(f,cam.up))
     let up = cross(r,f)
-    let size = fmin(im.h.to_f32(),im.w.to_f32())
-    for i in 0u32..1240 {
+    let size = if master { im.w.to_f32()*0.5 } else { fmin(im.h.to_f32(),im.w.to_f32()) }
+    let samples: u32 = if master { 8400 } else if terminal { 2060 } else { 1240 }
+    for i in 0u32..samples {
         let q = rnd(i,21)*TAU
         let depth = rnd_in(i,31,4.40,13.47)
         let x = rnd_in(i,13,-5.51,5.51) * (im.w.to_f32()/size)+0.127*(q+t).cos()
         let y = rnd_in(i,53,-5.47,5.47)*(im.h.to_f32()/size)+0.117*(t+q).sin()
         let p = cam.q0 + v3(x*0.70+depth*0.57,y*0.78+depth*0.61,x*(-0.71)+depth*0.55) - v3(0.441*y,0.0,0.431*y)
+        if terminal { p = cam.q0+r*sp(x)+up*sp(y)-f*sp(depth) }
         let to = p-eye
         let dist = dot(f,to)
         let sx = (im.w.to_f32()-size)*0.5 + size*(0.5+0.5*dot(r,to)/(dist*cam.zoom))
@@ -27,7 +29,7 @@ pub fn scatter(mut im: Plate, cam: Cam, t: f32) {
         let mx = (sx+3.0*radius).to_i32()
         let my = (sy+3.0*height).to_i32()
         let k = rnd(i,35)
-        let bright = if k>0.93 { 0.17f32 } else { 0.031f32 }
+        let bright = if terminal && k>0.89 { 0.314f32 } else if k>0.93 { 0.17f32 } else { 0.031f32 }
         let albedo = if k < 0.57 { sp(0.0) } else { v3(0.99,0.957,0.768)*sp(bright*(0.65+0.32*(q+t*2.0).sin())) }
         let power = (0.13+0.41*rnd(i,42))*smooth(13.6,5.14,depth)
         for j in b..my+1 {

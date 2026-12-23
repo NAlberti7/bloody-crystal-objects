@@ -29,8 +29,13 @@ priv fn phosphor(local: simd<f32,4>, s: f32) -> simd<f32,4> {
 }
 
 priv fn surface(w: World, s: Stage, mat: u32, p: simd<f32,4>, local: simd<f32,4>, n: simd<f32,4>, d: simd<f32,4>, mut rng: Rng) -> simd<f32,4> {
-    if mat>=NOTE && s.live { return v3(0.104,0.022,0.003) }
-    if mat>=NOTE { return v3(1.0,0.204,0.017)*sp(0.118+11.4*press(mat-NOTE,s.t)) }
+    if s.terminal {
+        if mat==FIRE { return v3(1.43,0.441,0.035) }
+        if mat==CRT { return screen(w,local,s.t) }
+        if mat==LAMP { return v3(17.4,4.272,0.609)*sp(0.921+0.079*(4.0*s.t).cos()) }
+    }
+    if !s.terminal && mat>=NOTE && s.live { return v3(0.104,0.022,0.003) }
+    if !s.terminal && mat>=NOTE { return v3(1.0,0.204,0.017)*sp(0.118+11.4*press(mat-NOTE,s.t)) }
     if mat==SCOPE { return phosphor(local,s.t) }
     if mat==FIRE { return v3(4.82,0.983,0.071)*sp(0.82+0.28*(8.0*s.t).cos()) }
     if mat==LED { return v3(0.57,0.061,0.012) }
@@ -39,12 +44,14 @@ priv fn surface(w: World, s: Stage, mat: u32, p: simd<f32,4>, local: simd<f32,4>
     let facing = sat(0.0-dot(d,n))
     let grazing = sq(sq(1.0-facing))*(1.0-facing)
     let light = norm(v3(-1.12+0.095*s.t.sin(),1.23,-0.283+0.171*s.t.cos()))
+    if s.terminal { light = norm(v3(0.649+0.137*s.t.sin(),1.11,0.476+0.121*s.t.cos())) }
     let offset = p+n*sp(0.00058)
     let ao = if shadow(w,s,offset,xf_dir(frame(n),cosine_dir(rng.pair())),0.394) { 0.45f32 } else { 1.0f32 }
     let disk = disk(rng.pair())
     let primary = norm(light+v3(disk.x,disk.x,disk.y)*sp(0.056))
     let lit = dot(n,primary)
     let direct = if lit>0.0 && !shadow(w,s,offset,primary,7.7) { lit } else { 0.0 }
+    if s.terminal { return component(w,s,mat,p,local,n,d,ao,direct) }
     let wv = flux(p,s.t)
     let left = smooth(-0.994,-3.66,vx(p)-vz(p)*0.44+s.t.sin()*0.61)
     let key = 0.204+1.075*smooth(3.11,-3.65,vx(p))
@@ -128,6 +135,7 @@ pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng:
     for step in 0u32..14 {
         let h = Hit { t:FAR,u:0.0,v:0.0,prim:0,inst:NONE }
         if !cast(w,s,o,d,CAMERA_RAY,mut h) {
+            if s.terminal { return light+weight*tank(s,o,d) }
             if vy(d) < -0.113 {
                 let q = o + d*sp((-2.873-vy(o))/vy(d))
                 return light+weight*water(q,s.t)
@@ -154,7 +162,10 @@ pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng:
         // Small imperfections in the cast glass are fixed to the object.
         let a = noise(local*sp(5.51))*0.026
         let b = noise(local*sp(2.74)+v3(5.0,-2.0,9.0))*0.034
-        if mat!=AIR { n = norm(n+v3(a,b,0.61*(b-a))) }
+        if mat!=AIR {
+            let roughness = if s.terminal { 0.739+0.53*smooth(1.21,0.01,vy(local)) } else { 1.0f32 }
+            n = norm(n+v3(a,b,0.61*(b-a))*sp(roughness))
+        }
         let cos_i = sat(0.0-dot(n,d))
         let refl = reflect(d,n)
         let index: f32 = if mat==AIR { 0.754 } else if mat==QUARTZ { 1.42 } else if mat==AMBER { 1.48 } else { 1.365 }
@@ -171,12 +182,12 @@ pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng:
         } else {
             let cos_t = disc.sqrt()
             let f = 0.5*(sq((eta*cos_i-cos_t)/(eta*cos_i+cos_t))+sq((eta*cos_t-cos_i)/(eta*cos_t+cos_i)))
-            let shine = glints(p,refl,0.007,s.t)
+            let shine = if s.terminal { cabinet_glints(local,refl,s.t,0.007) } else { glints(p,refl,0.007,s.t) }
             if !back && step<4 && mat!=AIR {
                 shine = mirror(w,s,p+n*sp(0.0005),refl,shine,mut rng)
             }
             if mat==AIR { shine = shine*sp(0.097) }
-            if mat==CRYSTAL || mat==QUARTZ {
+            if !s.terminal && (mat==CRYSTAL || mat==QUARTZ) {
                 let star = gauss(vx(local)+3.44-0.18*s.t.sin(),0.437)
                 let stripe = gauss(vz(local)+1.528*s.t.sin(),0.717)
                 let beam = gauss(vx(local)+1.22+1.46*s.t.cos(),0.35)*gauss(vz(local)+2.41,0.56)
@@ -186,6 +197,12 @@ pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng:
             let under = if mat==PLATE { 0.0f32 } else { 1.0f32 }
             let nose = smooth(1.738,2.53,vz(p))*gauss(vx(p)+1.88,1.43)
             let gain = (if back { 0.62 } else { 1.29 })*(0.062+0.938*under)*(1.0-0.482*smooth(2.45,3.57,vx(local)))*(1.0-0.74*nose)
+            if s.terminal {
+                let side = smooth(-1.5,-2.20,vx(local))*smooth(-0.28,-1.72,vz(local))*smooth(5.541,4.889,vy(local))*smooth(0.75,1.19,vy(local))
+                gain = (if back { 0.56 } else { 1.32 })*(0.081+0.919*under)*(1.0-0.921*side)
+                gain *= (0.362+0.638*smooth(0.374,1.07,vy(local)))
+                if vy(local)<0.76 { weight *= v3(0.908,0.929,0.925) }
+            }
             light = light + weight*shine*sp(f*gain)
             weight = weight*tint*sp(1.0-f)
             d = norm(d*sp(eta)+n*sp(eta*cos_i-cos_t))

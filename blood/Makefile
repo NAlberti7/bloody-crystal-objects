@@ -7,8 +7,8 @@ MEDIA := ../public/media
 FLAGS := -loglevel error -y
 VIDEO := -an -vf scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v libx264 -movflags +faststart -color_primaries bt709 -color_trc bt709 -colorspace bt709
 
-.PHONY: all build test audio maps live portrait poster close
-all: audio maps live portrait
+.PHONY: all build test audio maps live portrait poster close terminal computer-photo
+all: audio maps live portrait terminal
 
 build:
 	$(BLOOD) pkg fetch
@@ -28,6 +28,17 @@ audio:
 
 maps: build
 	./pelagic keys > "$(MEDIA)/keys.json"
+	./pelagic switches > "$(MEDIA)/terminal.json"
+
+terminal: build audio
+	FFMPEG="$(FFMPEG)" node ../scripts/terminal-film.mjs "$(WORK)"
+	node ../scripts/score.mjs "$(WORK)/terminal/water.f32" --water
+	$(FFMPEG) $(FLAGS) -i "$(WORK)/terminal/computer.mp4" -f f32le -ar 48000 -ac 2 -i "$(WORK)/terminal/water.f32" -c:v copy -c:a aac -b:a 192k -af "afade=t=in:d=0.04,afade=t=out:st=5.96:d=0.04" -movflags +faststart ../press/computer.mp4
+
+computer-photo: build
+	mkdir -p ../press
+	./pelagic 2048 32 0 1 "$(WORK)/computer-photo" computer
+	cp "$(WORK)/computer-photo/f00000.png" ../press/computer.png
 
 live: build
 	./pelagic 1152 15 0 145 "$(WORK)/live" live

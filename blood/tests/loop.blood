@@ -31,3 +31,20 @@ test "the camera, keys and bubbles close at one full turn" {
         assert len(p.x-q.x)+len(p.y-q.y)+len(p.z-q.z)<0.00001
     }
 }
+
+test "computer, bubbles and camera return to the first exposure" {
+    let w = World.new()
+    build_computer(mut w)
+    let start = computer_at(w,0.0,true)
+    let middle = computer_at(w,36.0,true)
+    let end = computer_at(w,LOOP_FRAMES.to_f32(),true)
+    assert start.terminal && start.live
+    assert len(start.cam.p0-end.cam.p0)<0.00001
+    assert len(start.cam.p0-middle.cam.p0)>0.1
+    assert start.insts.len()==end.insts.len()
+    for i in 0..start.insts.len() {
+        let a = start.insts[i].x0
+        let b = end.insts[i].x0
+        assert len(a.t-b.t)+len(a.x-b.x)+len(a.y-b.y)+len(a.z-b.z)<0.00001
+    }
+}

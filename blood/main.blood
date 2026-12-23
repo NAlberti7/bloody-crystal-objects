@@ -1,17 +1,19 @@
-/// Pelagic 01. A six-second, cyclic product shot, generated entirely in Blood.
+/// Six-second product shots of a glass organ and computer, generated in Blood.
 namespace pelagic
 
-priv fn shoot(w: World, moments: Vec<Stage>, n: u32, spp: u32, portrait: bool) -> Plate needs { std.tasks.Tasks } {
+priv fn shoot(w: World, moments: Vec<Stage>, n: u32, spp: u32, portrait: bool, master: bool) -> Plate needs { std.tasks.Tasks } {
     let wide = moments[0].live && !portrait
     let width = if wide { n*2 } else { n }
-    let height = if portrait { n*9/4 } else { n }
+    let height = if portrait || master { n*9/4 } else { n }
     let out = Plate.new(width,height)
     std.tasks.par_for_chunks_mut<simd<f32,4>>(mut out.px.items.view_of_mut(), width.to_u64(), { y: u64, mut row: [simd<f32,4>] =>
         let sy = y.to_f32()-(height-n).to_f32()*0.5
         for x in 0..row.len() {
             let c = sp(0.0)
             // The extra half-frame on each side contains only distant water.
-            let count = if (wide && (x<n.to_u64()/2 || x>=n.to_u64()*3/2)) || (portrait && (sy<0.0 || sy>n.to_f32())) { 1u32 } else { spp }
+            let flank = wide && (x<n.to_u64()/2 || x>=n.to_u64()*3/2)
+            let outside = (portrait || master) && (sy<0.0 || sy>n.to_f32())
+            let count = if flank || outside { 1u32 } else { spp }
             let sx = x.to_f32()-(width-n).to_f32()*0.5
             for i in 0..count {
                 let s = moments[i.to_u64()*moments.len()/count.to_u64()]
@@ -31,7 +33,9 @@ priv fn render(n: u32, spp: u32, from: u32, to: u32, dir: str, mode: str) needs 
     std.sys.Fs.make_dir_all(dir)?
     let w = World.new()
     let t0 = std.perf.now_ns()
-    let k = build_synth(mut w)
+    let terminal = mode=="computer" || mode=="terminal"
+    let organs: Vec<Synth> = []
+    if terminal { build_computer(mut w) } else { organs.push(build_synth(mut w)) }
     let count = 0u64
     for m in w.meshes { count += m.tris.len() }
     std.sys.Stdio.write_out("Pelagic / $count triangles in ${(std.perf.now_ns()-t0)/1000000} ms\n")?
@@ -41,20 +45,31 @@ priv fn render(n: u32, spp: u32, from: u32, to: u32, dir: str, mode: str) needs 
         if std.sys.Fs.exists(path)? { continue }
         let start = std.perf.now_ns()
         let moments: Vec<Stage> = []
-        let taps = if mode!="motion" && mode!="live" && mode!="portrait" { 1u32 } else { umin(5,spp.to_u64()).to_u32() }
+        let taps = if mode!="motion" && mode!="live" && mode!="portrait" && mode!="terminal" { 1u32 } else { umin(5,spp.to_u64()).to_u32() }
         for j in 0..taps {
             let dt = ((j.to_f32()+0.5)/taps.to_f32()-0.5)*0.49
-            let st = pose_at(w,k,(f%LOOP_FRAMES).to_f32()+dt,mode=="live" || mode=="cover" || mode=="portrait")
+            let frame = (f%LOOP_FRAMES).to_f32()+dt
+            let st = if terminal { computer_at(w,frame,mode!="computer") } else {
+                pose_at(w,organs[0],frame,mode=="live" || mode=="cover" || mode=="portrait")
+            }
             if mode=="close" {
                 st.cam = detail_camera(st.insts[0].x0)
             }
             moments.push(move st)
         }
-        let pl = shoot(w,moments,n,spp,mode=="portrait")
+        let pl = shoot(w,moments,n,spp,mode=="portrait",mode=="terminal")
         let st = moments[moments.len()/2]
         halation(mut pl)
-        if mode!="close" { scatter(mut pl,st.cam,st.t) }
+        if mode!="close" { scatter(mut pl,st.cam,st.t,terminal,mode=="terminal") }
         let g = Grade { exposure:1.0, contrast:1.07, sat:1.035, lift:v3(0.002,0.003,0.003), grain:0.024, bloom:0.159, fringe:0.00116, vignette:if mode=="portrait" { 0.112 } else { 0.185 }, ..grade() }
+        if terminal {
+            g.fringe = if mode=="terminal" { 0.00206 } else { 0.000747 }
+            g.vignette = if mode=="terminal" { 0.162 } else { 0.092 }
+            g.grain = 0.031
+            g.contrast = 1.058
+            g.sat = 0.978
+            g.bloom = 0.179
+        }
         let rgba = develop(pl,g,f%LOOP_FRAMES,0)
         let img = image.Image { w:pl.w, h:pl.h, pixels:move rgba }
         let part = "$path.part"
@@ -70,8 +85,12 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.I
         project_keys()?
         return
     }
+    if a.len()==1 && a[0]=="switches" {
+        project_terminal()?
+        return
+    }
     provide { std.tasks.PoolTasks } {
-        if a.len()==5 || (a.len()==6 && (a[5]=="still" || a[5]=="close" || a[5]=="live" || a[5]=="cover" || a[5]=="portrait")) {
+        if a.len()==5 || (a.len()==6 && (a[5]=="still" || a[5]=="close" || a[5]=="live" || a[5]=="cover" || a[5]=="portrait" || a[5]=="computer" || a[5]=="terminal")) {
             let n = (std.num.parse_u64(a[0]) ?? 0).to_u32()
             let spp = (std.num.parse_u64(a[1]) ?? 0).to_u32()
             let from = (std.num.parse_u64(a[2]) ?? 0).to_u32()
@@ -81,6 +100,6 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.I
                 return
             }
         }
-        std.sys.Stdio.write_out("Usage: pelagic SIZE SAMPLES FIRST END_EXCLUSIVE DIRECTORY [still|close|live|cover|portrait]\n       pelagic keys\n")?
+        std.sys.Stdio.write_out("Usage: pelagic SIZE SAMPLES FIRST END_EXCLUSIVE DIRECTORY [still|close|live|cover|portrait|computer|terminal]\n       pelagic keys|switches\n")?
     }
 }

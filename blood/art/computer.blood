@@ -1,0 +1,290 @@
+/// A glass terminal. The origin is the front of the cabinet, below the slot.
+/// Dimensions are in decimetres. The keyboard projects towards positive Z.
+namespace pelagic
+
+pub const CRT: u32 = 40
+pub const PBT: u32 = 41
+pub const GUNMETAL: u32 = 42
+pub const LAMP: u32 = 43
+pub const FLAT_WIRE: u32 = 44
+pub const BEZEL: u32 = 45
+pub const DARK_GLASS: u32 = 46
+
+pub fn face_z(y: f32) -> f32 { -0.115*(y-1.05) }
+pub fn fascia() -> Xf {
+    Xf { y:v3(0.0,1.0,-0.115), ..move_by(0.0,0.0,0.12075) }
+}
+
+/// The sections run around a rounded rectangle. The bottom corners can
+/// have a tighter bend where the acrylic seats against the motherboard.
+priv fn contour(i: u32, w: f32, h: f32, r: f32, lower: f32) -> (simd<f32,4>,simd<f32,4>) {
+    let k = i/40
+    let t = (i%40).to_f32()
+    let angle = (k.to_f32()+fmin(t/24.0,1.0))*PI*0.5
+    let u = sat((t-24.0)/16.0)
+    let sx = w-r
+    let sy = h-r
+    let bx = w-lower
+    let by = h-lower
+    let c = match k {
+        0 => v3(sx*(1.0-2.0*u),sy,0.0),
+        1 => v3(-sx,sy,0.0),
+        2 => v3(bx*(2.0*u-1.0),-by,0.0),
+        _ => v3(bx,-by,0.0)
+    }
+    let normal = v3(angle.cos(),angle.sin(),0.0)
+    let p = c+normal*sp(if k<2 { r } else { lower })
+    if k==1 && u>0.0 { p = v3(-w,mix(sy,-by,u),0.0) }
+    if k==3 && u>0.0 { p = v3(w,mix(-by,sy,u),0.0) }
+    (p,normal)
+}
+
+priv fn join_contour(mut m: Mesh, a: u32, b: u32, mat: u32) {
+    for j in 0u32..160 {
+        let n = (j+1)%160
+        m.quad(a+j,a+n,b+n,b+j,mat)
+    }
+}
+
+/// Roll both edges of the hollow extrusion rather than intersecting boxes.
+/// Four arcs on each lip produce a second, inverted highlight inside it.
+priv fn surround(mut m: Mesh, y: f32, z: f32, w: f32, h: f32, r: f32, lower: f32, lip: f32, deep: f32, mat: u32) {
+    let base = m.pos.len().to_u32()
+    let steps: u32 = 16
+    let total = 2*(steps+1)
+    for k in 0..total {
+        let front = k<=steps
+        let a = (k%(steps+1)).to_f32()/steps.to_f32()*PI+(if front { 0.0 } else { PI })
+        for j in 0u32..160 {
+            let (q,b) = contour(j,w,h,r,lower)
+            let n = b*sp(a.cos())+v3(0.0,0.0,a.sin())
+            let p = q+n*sp(lip)+v3(0.0,y,z+(if front { -lip } else { lip-deep }))
+            if deep>4.0 {
+                let t = sat((z-vz(p))/deep)
+                p = p+v3(0.0,-0.17*t,0.239*t*(vy(p)-1.05))
+            }
+            let _ = m.vert(p,n)
+        }
+        join_contour(mut m,base+k*160,base+((k+1)%total)*160,mat)
+    }
+}
+
+/// A continuous curved return underneath the keyboard. The two skins turn
+/// down through ninety degrees and meet again at the underside of the pan.
+priv fn basin(mut m: Mesh) {
+    let base = m.pos.len().to_u32()
+    let steps: u32 = 64
+    for k in 0..steps {
+        let top = k<17
+        let inner = k>=17 && k<40
+        let ang = if top { k.to_f32()*PI/16.0 } else if inner {
+            (k.to_f32()-17.0)*PI/44.0
+        } else { (63.0-k.to_f32())*PI/46.0 }
+        for j in 0u32..160 {
+            let (q,b) = contour(j,2.323,4.124,0.529,0.412)
+            let edge = v3(vx(b),0.0,vy(b))
+            let u = v3(0.0,1.0,0.0)
+            let p = v3(vx(q),0.0,vy(q))
+            let n = edge*sp(ang.cos())+u*sp(ang.sin())
+            if top {
+                p = p+u*sp(0.674)+n*sp(0.086)
+            } else {
+                n = edge*sp(ang.cos())-u*sp(ang.sin())
+                let radius = if inner { 0.386f32 } else { 0.558f32 }
+                p = p-edge*sp(0.472)+u*sp(0.594)+n*sp(radius)
+                if inner { n = sp(0.0)-n }
+            }
+            let _ = m.vert(p,n)
+        }
+        join_contour(mut m,base+k*160,base+((k+1)%steps)*160,QUARTZ)
+    }
+}
+
+priv fn terminal_shell() -> Mesh {
+    let m = Mesh.new()
+    let front = Mesh.new()
+    surround(mut front,3.278,0.017,2.29,2.188,0.78,0.15,0.055,6.21,CRYSTAL)
+    surround(mut front,3.587,0.092,2.229,1.866,0.72,0.75,0.061,0.205,QUARTZ)
+    surround(mut front,3.587,0.057,2.124,1.755,0.644,0.653,0.022,0.051,CRYSTAL)
+    surround(mut front,3.60,0.129,1.602,1.398,0.401,0.402,0.050,0.119,CRYSTAL)
+    surround(mut front,3.60,0.078,1.672,1.464,0.437,0.431,0.018,0.053,QUARTZ)
+    block(mut front,0.0,1.365,-0.065,4.55,0.173,0.572,0.083,PLATE)
+    for sign in [-1.0f32,1.0f32] {
+        let x = sign*2.053
+        block(mut front,x,3.58,-0.09,0.32,0.204,2.61,0.10,PLATE)
+        cable(mut front,v3(x,2.013,0.0),v3(x,2.91,0.0),v3(x*0.81,3.65,0.065),v3(x,4.98,0.0),0.048,QUARTZ)
+        cable(mut front,v3(x*0.53,1.881,0.0),v3(x*0.921,1.87,0.0),v3(x,2.105,-0.062),v3(x*0.81,2.39,0.034),0.042,CRYSTAL)
+        block(mut front,sign*1.215,5.186,-0.096,1.24,0.159,0.225,0.077,PLATE)
+        if sign<0.0 { continue }
+        for y in [2.34f32,3.053f32,4.15f32,4.89f32] {
+            let tr = mul(move_by(x,y,0.017),rot_x(PI*0.5))
+            front.cyl(tr,0.131,0.113,0.032,32,QUARTZ)
+            front.torus(tr,0.144,0.015,32,10,CRYSTAL)
+        }
+    }
+    surround(mut front,3.59,-0.014,2.252,1.926,0.768,0.797,0.028,0.193,CRYSTAL)
+    block(mut front,-1.97,3.571,-0.017,0.397,0.095,2.706,0.057,PLATE)
+    m.add(front,fascia())
+    for sign in [-1.0f32,1.0f32] {
+        let x = sign*2.218
+        block(mut m,x,2.828,-5.228,0.143,0.154,3.70,0.069,QUARTZ)
+        cable(mut m,v3(x,4.661,-5.228),v3(x,5.433,-5.228),v3(x*0.794,5.24,-5.228),v3(x*0.40,5.255,-5.228),0.052,QUARTZ)
+        block(mut m,x,0.92,-5.22,0.127,0.139,0.411,0.051,QUARTZ)
+    }
+    // Rounded lower tray, clear rolled edge and a second floating deck.
+    let tray = Mesh.new()
+    basin(mut tray)
+    casewall(mut tray,2.301,4.105,0.501,0.044,0.74,0.849,CRYSTAL)
+    block(mut tray,0.0,0.123,0.0,3.693,7.302,0.159,0.079,PLATE)
+    block(mut tray,0.0,0.771,0.0,4.41,7.923,0.083,0.039,PLATE)
+    m.add(tray,move_by(0.0,0.0,-1.94))
+    block(mut m,0.0,0.924,-3.074,4.61,6.105,0.203,0.091,CRYSTAL)
+    for sign in [-1.0f32,1.0f32] {
+        block(mut m,1.88*sign,0.805,0.94,0.246,1.625,0.095,0.042,QUARTZ)
+    }
+    m
+}
+
+/// The convex faceplate sits in front of the vacuum tube. Its normals
+/// match the change in sag all the way to the rolled edge of the glass.
+priv fn picture_tube(mut m: Mesh) {
+    let base = m.pos.len().to_u32()
+    for i in 0u32..73 {
+        let t = i.to_f32()/72.0
+        for j in 0u32..160 {
+            let (p,edge) = contour(j,1.549,1.344,0.355,0.396)
+            let x = vx(p)*t
+            let y = vy(p)*t
+            let fall = sq(sq(sq(t)))
+            let z = 0.201-0.049*x*x-0.059*y*y-0.088*fall*fall
+            let n = norm(v3(x*0.098,y*0.118,1.0)+edge*sp(0.83*fall*fall))
+            let _ = m.vert(v3(x,3.60+y,z),n)
+        }
+        if i>0 { join_contour(mut m,base+(i-1)*160,base+i*160,CRT) }
+    }
+    surround(mut m,3.60,-0.021,1.554,1.358,0.35,0.397,0.094,0.52,BEZEL)
+    surround(mut m,3.60,-0.075,1.654,1.454,0.416,0.459,0.020,0.16,SILVER)
+    // Pressed steel bell and the narrowing neck at the rear of the CRT.
+    let start = m.pos.len().to_u32()
+    for i in 0u32..26 {
+        let t = i.to_f32()/25.0
+        let w = 1.667-1.277*smooth(0.12,1.02,t)
+        let h = 1.444-1.062*smooth(0.12,1.02,t)
+        for j in 0u32..160 {
+            let (p,n) = contour(j,w,h,0.278,0.278)
+            let _ = m.vert(p+v3(0.0,3.60,-0.12-3.357*t),norm(n+v3(0.0,0.0,-0.514*(PI*t).sin())))
+        }
+        if i>0 { join_contour(mut m,start+(i-1)*160,start+i*160,GUNMETAL) }
+    }
+    for z in [-0.278f32,-0.614f32,-0.687f32] {
+        surround(mut m,3.60,z,1.670,1.443,0.293,0.29,0.025,0.063,TIN)
+    }
+    for i in 0u32..15 {
+        let x = mul(move_by(0.0,3.6,-3.46-i.to_f32()*0.076),rot_x(PI*0.5))
+        m.cyl(x,if i<6 { 0.51 } else { 0.354 },0.034,0.009,28,if i%3==0 { TITAN } else { COPPER })
+    }
+}
+
+/// Small, stepped keycaps with a narrower top and a scooped touch surface.
+pub fn key_deck(row: u32, x: f32) -> Xf {
+    let z = 0.385+row.to_f32()*0.278
+    mul(move_by(x+0.073,1.002-z*0.073,z),rot_x(0.103))
+}
+pub fn cap_width(row: u32, col: u32) -> f32 {
+    if row==4 && col==2 { 1.845 } else { 0.216 }
+}
+pub fn cap_x(row: u32, col: u32) -> f32 {
+    if row==4 {
+        match col { 0 => -1.305, 1 => -1.071, 2 => 0.0, 3 => 1.071, _ => 1.305 }
+    } else {
+        (col.to_f32()-5.5)*0.235+(if row%2==1 { 0.045 } else { -0.025 })
+    }
+}
+priv fn keyboard(mut m: Mesh, mut glass: Mesh) {
+    block(mut m,0.0,0.774,0.96,3.99,1.708,0.11,0.042,TIN)
+    block(mut m,0.0,0.834,0.93,3.55,1.546,0.049,0.023,GUNMETAL)
+    for row in 0u32..5 {
+        let count: u32 = if row==4 { 5 } else { 12 }
+        for col in 0..count {
+            let u = key_deck(row,cap_x(row,col))
+            let w = cap_width(row,col)
+            let key = Mesh.new()
+            block(mut key,0.0,0.0,0.0,w,0.252,0.186,0.034,PBT)
+            for j in 0..key.pos.len() {
+                let p = key.pos[j]
+                let t = smooth(-0.091,0.091,vy(p))
+                key.pos[j] = v3(vx(p)*(1.0-t*0.041/w),vy(p)-0.011*t*gauss(vx(p),0.054),vz(p)*(1.0-0.165*t))
+            }
+            m.add(key,u)
+            m.rbox(mul(u,move_by(0.0,-0.115,0.0)),w*0.516,0.025,0.133,0.014,RUBBER)
+        }
+    }
+    for s in [-1.0f32,1.0f32] {
+        for row in 0u32..5 {
+            let x = (if row==4 { 1.565 } else { 1.644 })*s
+            let a = key_deck(row,x)
+            let orange = (s>0.0 && row>=3) || (s<0.0 && row==1)
+            m.rbox(a,0.179,0.095,0.126,0.039,if orange { COPPER } else { EBONY })
+            if orange {
+                glass.rbox(mul(a,move_by(0.0,0.047,0.0)),0.183,0.084,0.128,0.046,AMBER)
+                for j in 0u32..3 {
+                    let pin = mul(a,move_by(j.to_f32()*0.092-0.092,0.091,0.0))
+                    m.cyl(pin,0.029,0.026,0.006,16,if j==1 { FIRE } else { BRASS })
+                }
+            }
+        }
+        for z in [0.234f32,1.671f32] { screw(mut m,s*1.998,0.841,z,0.058) }
+    }
+}
+
+pub fn build_computer(mut w: World) {
+    let crystal = terminal_shell()
+    let m = Mesh.new()
+    let front = Mesh.new()
+    picture_tube(mut front)
+    m.add(front,fascia())
+    keyboard(mut m,mut crystal)
+    chassis(mut m,mut crystal)
+    let _ = w.put(move crystal)
+    let _ = w.put(move m)
+    let air = Mesh.new()
+    air.ball(xf_id(),1.0,16,AIR)
+    let _ = w.put(move air)
+    for text in ["SYS   N 01    MONITOR", "010  BOOT", "020  LOAD", "030  BANK  0042", "040  MAIN SYSTEM", "050  SET FREQUENCY", "060  OPEN DRIVE", "070  READ 0147", "080  RETURN SIGNAL", "090  SYNC", "100  CHANNEL 01 READY", "110  INSTRUMENT", "120  PRINT MEMORY TABLE", "130  TRANSMIT", "140  END", "RAM  2048  AVAILABLE", "ROM  0024  LOADED", "001  INPUT ENABLED", "RUN  CRYSTAL"] {
+        w.tex.push(Tex.text(text,20,0.084,0.265))
+    }
+}
+
+pub fn computer_at(w: World, f: f32, live: bool) -> Stage {
+    let t = TAU*fract(f/LOOP_FRAMES.to_f32())
+    let yaw = -0.487+0.049*t.sin()
+    let elev = 0.132+0.021*(1.0-t.cos())
+    let target = v3(-0.115,2.536,-1.544)
+    let dir = v3(yaw.sin()*elev.cos(),elev.sin(),yaw.cos()*elev.cos())
+    let c = camera(target+dir*sp(24.61-0.45*(1.0-t.cos())),target,24.28)
+    let right = v3(yaw.cos(),0.0,-yaw.sin())
+    c.up = norm(v3(0.0,1.0,0.0)+right*sp(0.0625))
+    c.lens = 0.026
+    c.focus = 23.38
+    let s = Stage.new(c)
+    s.live = live
+    s.terminal = true
+    s.t = t
+    let root = mul(move_by(0.0,0.171*(2.0*t).sin(),0.0),mul(rot_z(0.022*t.sin()),rot_x(0.019*(2.0*t).sin())))
+    s.insts.push(Inst { mask:NO_SHADOW, ..put(0,root) })
+    s.insts.push(put(1,root))
+    for j in 0u32..16 {
+        let a = fract(t/TAU+rnd(j,41))
+        let q = rnd(j,63)*TAU
+        let x: f32 = if j%2==0 { 2.318 } else { -2.334 }
+        let z = rnd_in(j,81,-4.71,0.976)
+        let radius = rnd_in(j,71,0.009,0.036)*smooth(0.0,0.11,a)*smooth(1.0,0.76,a)
+        if radius<0.001 { continue }
+        let home = xf_pt(root,v3(x,0.721,z))
+        let p = home+v3(x*0.133*a+0.063*(a*13.0+q).cos(),a*(6.48+1.51*rnd(j,221)),0.13*(a*7.1+q).sin())
+        let tr = mul(move_to(p),scale3(radius,radius*0.891,radius))
+        s.insts.push(Inst { mask:NO_SHADOW, ..put(2,tr) })
+    }
+    s.seal(w)
+    s
+}
