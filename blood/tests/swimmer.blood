@@ -1,0 +1,34 @@
+namespace pelagic
+
+test "the tail beats without sliding the scales or breaking the loop" {
+    let start = fish_body(0.0)
+    let stroke = fish_body(TAU/32.0)
+    let end = fish_body(TAU)
+    let travel = 0.0f32
+    assert start.pos.len()==end.pos.len() && start.pos.len()==stroke.pos.len()
+    for i in 0..start.pos.len() {
+        assert len(start.pos[i]-end.pos[i])<0.00001
+        assert len(start.rest[i]-stroke.rest[i])<0.00001
+        travel = fmax(travel,len(start.pos[i]-stroke.pos[i]))
+    }
+    assert travel>0.1
+}
+
+test "both courses pass in front and behind within the square frame" {
+    let cam = camera(v3(0.0,0.0,24.0),sp(0.0),24.1)
+    for terminal in [false,true] {
+        let start = swim(cam,0.0,terminal)
+        let end = swim(cam,TAU,terminal)
+        assert len(start.t-end.t)<0.0001 && len(start.z-end.z)<0.0001
+        assert vz(start.t)>0.0 && vz(swim(cam,PI,terminal).t)<0.0
+        let last = start
+        for f in 1..LOOP_FRAMES+1 {
+            let pose = swim(cam,TAU*f.to_f32()/LOOP_FRAMES.to_f32(),terminal)
+            let half = cam.zoom*(vz(cam.p0)-vz(pose.t))
+            assert fabs(vx(pose.t))<half && fabs(vy(pose.t))<half
+            assert len(pose.t-last.t)<0.5
+            assert dot(norm(last.z),norm(pose.z))>0.94
+            last = pose
+        }
+    }
+}

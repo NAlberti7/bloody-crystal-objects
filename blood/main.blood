@@ -34,8 +34,12 @@ priv fn render(n: u32, spp: u32, from: u32, to: u32, dir: str, mode: str) needs 
     let w = World.new()
     let t0 = std.perf.now_ns()
     let terminal = mode=="computer" || mode=="terminal"
+    let live = mode=="live" || mode=="portrait" || mode=="cover"
     let organs: Vec<Synth> = []
     if terminal { build_computer(mut w) } else { organs.push(build_synth(mut w)) }
+    let moving = mode=="motion" || mode=="live" || mode=="portrait" || mode=="terminal"
+    let taps = if moving { umin(5,spp.to_u64()).to_u32() } else { 1u32 }
+    let head = if mode=="close" { NONE } else { build_fish(mut w,taps) }
     let count = 0u64
     for m in w.meshes { count += m.tris.len() }
     std.sys.Stdio.write_out("Pelagic / $count triangles in ${(std.perf.now_ns()-t0)/1000000} ms\n")?
@@ -45,15 +49,17 @@ priv fn render(n: u32, spp: u32, from: u32, to: u32, dir: str, mode: str) needs 
         if std.sys.Fs.exists(path)? { continue }
         let start = std.perf.now_ns()
         let moments: Vec<Stage> = []
-        let taps = if mode!="motion" && mode!="live" && mode!="portrait" && mode!="terminal" { 1u32 } else { umin(5,spp.to_u64()).to_u32() }
         for j in 0..taps {
-            let dt = ((j.to_f32()+0.5)/taps.to_f32()-0.5)*0.49
+            // A short shutter keeps the face legible during the near pass.
+            let dt = ((j.to_f32()+0.5)/taps.to_f32()-0.5)*0.19
             let frame = (f%LOOP_FRAMES).to_f32()+dt
-            let st = if terminal { computer_at(w,frame,mode!="computer") } else {
-                pose_at(w,organs[0],frame,mode=="live" || mode=="cover" || mode=="portrait")
-            }
+            let st = if terminal { computer_at(w,frame,mode=="terminal") }
+                else if live { pose_at(w,organs[0],frame,true) }
+                else { dive(w,organs[0],frame) }
             if mode=="close" {
                 st.cam = detail_camera(st.insts[0].x0)
+            } else {
+                place_fish(mut w,mut st,head,j)
             }
             moments.push(move st)
         }

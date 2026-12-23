@@ -1,0 +1,59 @@
+namespace pelagic
+
+/// Sample the unbent mesh, so that each scale stays on the same patch of
+/// skin as the spine bends. Fin coordinates are (ray, distance, spread).
+pub fn markings(m: Mesh, t: Tri, h: Hit) -> simd<f32,4> {
+    m.rest[t.a.to_u64()]*sp(1.0-h.u-h.v)+m.rest[t.b.to_u64()]*sp(h.u)+m.rest[t.c.to_u64()]*sp(h.v)
+}
+
+pub fn membrane(uv: simd<f32,4>) -> f32 {
+    let rib = gauss(grid_dist(vx(uv),1.0),0.129)
+    let border = smooth(0.91,1.0,vy(uv))
+    sat(0.67-0.35*vy(uv)+0.36*rib+0.31*border)
+}
+
+pub fn iridescence(s: Stage, mat: u32, p: simd<f32,4>, q: simd<f32,4>, n: simd<f32,4>, d: simd<f32,4>) -> simd<f32,4> {
+    let view = norm(s.cam.p0-s.cam.q0)
+    let right = norm(cross(s.cam.up,view))
+    let up = cross(view,right)
+    let key = norm(up+view*sp(0.65)-right*sp(0.47))
+    let facing = sat(-dot(n,d))
+    let rim = sq(1.0-facing)
+    let shine = reflect(d,n)
+    let w = flux(p*sp(0.63),s.t)
+    let top = dot(up,n)
+    let lit = 0.42+0.74*sat(0.23+dot(n,key))+0.12*top
+    let c = complexion()
+    let gloss: f32 = 0.045
+    if mat==SKIN {
+        c = features(q,s.t)
+        gloss *= smooth(0.014,0.138,lum(c))
+    } else if mat==SCALE {
+        let z = -vz(q)
+        let a = std.f32.atan2(vy(q)-0.035,fabs(vx(q))*1.45)
+        let row = 6.7*a
+        let col = 14.0*z-0.5*std.f32.floor(row)
+        let arc = fract(col+0.65*sq(fract(row)-0.5))
+        let seam = gauss(arc-0.88,0.087)
+        let pearl = gauss(arc-0.72,0.125)*gauss(fract(row)-0.5,0.363)
+        let grain = noise(q*sp(20.0))
+        let scales = smooth(0.05,0.47,z)
+        let belly = smooth(0.0,-1.06,a)
+        c = mix3(c,v3(0.922,0.651,0.434),0.84*belly)
+        c = c*sp(1.0+scales*(0.14*grain+0.23*pearl-0.33*seam-0.33*smooth(0.48,1.4,a)))
+        gloss += scales*(0.028+pearl*(0.18+0.15*grain))
+        c += v3(0.249,0.372,0.355)*sp(scales*pearl*(0.19+0.68*rim))
+    } else {
+        let rib = gauss(grid_dist(vx(q),1.0),0.13)
+        let silk = 0.21+0.48*rib+0.21*smooth(0.92,1.0,vy(q))+0.19*sq(vz(q))
+        c = mix3(v3(0.408,0.137,0.064),v3(1.01,0.617,0.365),silk)
+        gloss = 0.038+0.068*rib
+    }
+    let daylight = v3(0.81,0.901,0.872)*sp(lit*(0.9+0.39*w))
+    let spec = glints(p,shine,0.085,s.t)*sp(gloss*(0.32+0.76*rim))
+    let edge = v3(0.57,0.82,0.87)*sp(rim*(0.042+0.71*sat(top)))
+    let wet = v3(1.0,0.91,0.714)*sp(4.3*gloss*gauss(dot(shine,key)-1.0,0.024))
+    let depth = smooth(20.3,30.0,len(p-s.cam.p0))
+    let colour = c*daylight+spec+edge+wet
+    mix3(colour,colour*v3(0.46,0.67,0.69)+v3(0.031,0.066,0.06),depth)
+}

@@ -122,6 +122,7 @@ priv fn mirror(w: World, s: Stage, p: simd<f32,4>, d: simd<f32,4>, env: simd<f32
     let n = norm(v3(dot(a.inv.x,nn),dot(a.inv.y,nn),dot(a.inv.z,nn)))
     if dot(n,d)>0.0 { n = sp(0.0)-n }
     let pos = p+d*sp(h.t)
+    if t.mat>=SKIN && t.mat<=FIN { return iridescence(s,t.mat,pos,markings(m,t,h),n,d) }
     surface(w,s,t.mat,pos,xf_pt(a.inv,pos),n,d,mut rng)
 }
 
@@ -153,6 +154,16 @@ pub fn trace(w: World, s: Stage, origin: simd<f32,4>, dir: simd<f32,4>, mut rng:
         let back = dot(nn,d)>0.0
         let n = if back { sp(0.0)-nn } else { nn }
         let mat = t.mat
+        if mat>=SKIN && mat<=FIN {
+            let uv = markings(m,t,h)
+            let c = iridescence(s,mat,p,uv,n,d)
+            if mat!=FIN { return light+weight*c }
+            let alpha = membrane(uv)
+            light += weight*c*sp(alpha)
+            weight *= sp(1.0-alpha)
+            o = p+d*sp(0.00035)
+            continue
+        }
         if mat!=CRYSTAL && mat!=QUARTZ && mat!=AMBER && mat!=PLATE && mat!=AIR {
             let body = surface(w,s,mat,p,local,n,d,mut rng)
             let distance = sat((len(p-origin)-21.342)*0.107)
