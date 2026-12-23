@@ -1,0 +1,102 @@
+@font-face {
+  font-family: InterTight;
+  src: url(/fonts/sans.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+* { box-sizing: border-box }
+html, body { margin: 0; background: #0d1b1a; overscroll-behavior: none }
+main {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  background: radial-gradient(ellipse at 33% 40%, #304441, #122422 69%, #0c1717);
+}
+.plate {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(222vw, 212vh);
+  width: min(222vw, 212dvh);
+  aspect-ratio: 2;
+  transform: translate(-50%, -50%);
+}
+video, canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  -webkit-tap-highlight-color: transparent;
+}
+video { pointer-events: none }
+.plate.portrait #film { width:50%; height:225%; left:25%; top:-62.5% }
+canvas { touch-action: none }
+footer {
+  position: absolute;
+  inset: auto max(28px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(28px,env(safe-area-inset-left));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #fffef1;
+  pointer-events: none;
+}
+.signature {
+  color:inherit;
+  text-decoration:none;
+  pointer-events:auto;
+  padding:12px 0;
+  font: 500 18px/1 InterTight, sans-serif;
+  letter-spacing: -.04em;
+  opacity: .88;
+  padding-bottom: 15px;
+}
+#next {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity .3s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+#next:disabled { opacity: .52; cursor: default; pointer-events:none }
+#next svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .55s cubic-bezier(.22,1,.36,1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #next svg { animation: arrive .85s cubic-bezier(.22,1,.36,1) both }
+  @keyframes arrive {
+    from { opacity:0; translate:-10px 0 }
+    to { opacity:1; translate:0 0 }
+  }
+  #next:enabled:active svg { transform:translateX(7px) scale(.94) }
+}
+@media (hover:hover) and (prefers-reduced-motion: no-preference) {
+  #next:enabled:hover svg { transform:translateX(6px) }
+}
+@media (max-aspect-ratio: 10/11) {
+  main { background: linear-gradient(155deg,#253735, #1d302e 34%, #182926 57%, #0e1918 78%,#091010) }
+  .plate { width:max(222vw,90dvh) }
+  footer { left:21px; right:21px; bottom:max(8px, env(safe-area-inset-bottom)) }
+  .signature { font-size:16px }
+  #next svg { width:27px }
+}
+@media (min-aspect-ratio: 21/10) {
+  .plate { width: 225dvh; mask-image: linear-gradient(90deg, transparent, #000 18% 82%, transparent) }
+}

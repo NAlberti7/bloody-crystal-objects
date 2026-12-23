@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10201f">
+  <title>analog crystal objects</title>
+  <meta name="description" content="A floating glass organ by nays. Play the keys underwater.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="analog crystal objects">
+  <meta property="og:description" content="A floating glass organ by nays.">
+  <meta property="og:image" content="/media/social.jpg">
+  <meta property="og:image:width" content="2304">
+  <meta property="og:image:height" content="1152">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/media/cover.webp" as="image" media="(min-aspect-ratio: 1/1)">
+  <link rel="preload" href="/media/portrait.webp" as="image" media="(max-aspect-ratio: 1/1)">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <main aria-label="Floating glass organ">
+    <div class="plate">
+      <video id="film" autoplay loop muted playsinline preload="auto" disablepictureinpicture
+        aria-hidden="true"></video>
+      <canvas id="keys" width="2000" height="1000" aria-label="Play the glass keys by touch, mouse or keyboard"></canvas>
+    </div>
+    <footer>
+      <button id="next" type="button" aria-label="Next object" disabled>
+        <svg aria-hidden="true" viewBox="0 0 32 20" width="32" height="20">
+          <path d="M2 10h27m-7-7 7 7-7 7" />
+        </svg>
+      </button>
+      <a class="signature" href="https://x.com/nays1_" target="_blank" rel="noopener noreferrer">nays</a>
+    </footer>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
