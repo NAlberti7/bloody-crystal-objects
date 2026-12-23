@@ -6,11 +6,19 @@ The first object is a glass organ suspended underwater. Its seventeen keys drift
 
 ![The glass organ floating underwater](public/media/social.jpg)
 
+The second object is a computer with a curved CRT, a glass case and an amber light behind the ribbon cable. Type on its miniature keyboard and watch the letters follow the moving screen.
+
+![The glass computer floating underwater](public/media/terminal.webp)
+
+Watch the six-second films with sound in your browser. The [organ performance](https://bloody-crystal-objects.vercel.app/press/bloody-crystal-objects.mp4) plays the score, and the [computer film](https://bloody-crystal-objects.vercel.app/press/computer.mp4) carries the sound of the water.
+
 ## Play
+
+Use the arrow in the lower left to switch objects. Open `/#computer` to start on the computer. Tap the screen to bring up the phone keyboard. Press Enter for a new line, Backspace to delete a character and Escape to clear the display. Typed text stays in memory until you clear it or switch objects.
 
 Use a mouse, touch, or a computer keyboard. If your browser blocks sound on load, tap anywhere once to start the water.
 
-| Action | Control |
+| Organ | Control |
 | --- | --- |
 | White keys | A S D F G H J K L ; |
 | Black keys | W E R Y U O P |
@@ -19,13 +27,15 @@ Use a mouse, touch, or a computer keyboard. If your browser blocks sound on load
 
 ## How it works
 
-[Blood](https://blood-lang.org/) builds the case, keys, circuitry and bubbles from geometry, then ray traces them on the CPU. The browser loops a six-second film and uses projected key positions from the same camera to track every note.
+[Blood](https://blood-lang.org/) builds the case, keys, circuitry and bubbles from geometry, then ray traces them on the CPU. The browser loops a six-second film and uses projected key positions from the same camera to track each key. The computer has 63 switches. The projected corners of its screen keep the live text aligned with the glass as the camera moves.
 
-The sound is live. The organ from Pianato was ported to Blood and compiled to WebAssembly. Six drawbar harmonics share a vibrato, then pass through a low-pass filter and four echo paths. Filtered noise and short resonances create the current and bubbles. An AudioWorklet streams the stereo output.
+The fish swims around each object on a separate six-second path. Blood builds its face, scales and fins from geometry and procedural materials. A wave travels down the spine while the head turns towards the camera.
+
+The sound is live. The organ from Pianato was ported to Blood and compiled to WebAssembly. Six drawbar harmonics share a vibrato, then pass through a low-pass filter and four echo paths. Filtered noise and short resonances create the current and bubbles. The computer sends its switch clicks through the same reverb. An AudioWorklet streams the stereo output.
 
 ## Run locally
 
-The rendered films, key map and compiled audio module are included. With Node.js 24 and npm, run
+The rendered films, key maps and compiled audio module are included. With Node.js 24 and npm, run
 
 ```sh
 npm ci
@@ -36,13 +46,15 @@ Run `npm run build` to produce a static site in `dist/`. Serve that folder over 
 
 ## Rebuild the artwork
 
-The optional build uses Blood 0.0.19, Make, FFmpeg with libx264, cwebp and wasm-ld. Run `npm run art` for both viewport sizes, key geometry and the audio module. Run `make -C blood test` for the scene tests. The renderer resumes completed frames from its local cache.
+The optional build uses Blood 0.0.19, Make, FFmpeg with libx264, cwebp and wasm-ld. Run `npm run art` for both viewport sizes, key geometry and the audio module. Run `make -C blood test` for the scene tests. The organ renderer caches completed frames. The computer uses one large frame for both crops and streams the frames to FFmpeg to limit disk use. Run `make -C blood terminal computer-photo` to rebuild its films and still.
 
-- [blood/art](blood/art) contains the procedural instrument, motion and key projections.
+Run `make -C blood movie` to render the square organ performance to `blood/renders/Pelagic-Pez.mp4`. The keys follow the score and FFmpeg copies the original stereo track from [the organ film](press/bloody-crystal-objects.mp4).
+
+- [blood/art](blood/art) contains the two objects, the swimmer, their motion and the key projections.
 - [blood/render](blood/render) handles optics, underwater lighting and film response.
-- [sound/organ.blood](sound/organ.blood) synthesizes every note and the water.
-- [src/collection.js](src/collection.js) lists the objects. The next arrow stays disabled until a second page is listed.
-- [references/keyboard.png](references/keyboard.png) is the original visual reference. It is not loaded by the renderer or the website.
+- [sound/organ.blood](sound/organ.blood) synthesizes the organ, the computer switches and the water.
+- [src/collection.js](src/collection.js) lists the objects and handles navigation.
+- [references](references) holds the original images for visual comparison. The renderer and website work independently of them.
 
 Inspired by [The Last Elevator](https://github.com/Adolanium/the-last-elevator).
 
